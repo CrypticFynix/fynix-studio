@@ -1,32 +1,41 @@
 import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { canonical } from '../core/canonical.ts'
+import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
-import { elementCenter, faceNormal, meshEdges, pickSubElement, transformSubElement } from '../core/mesh.ts'
+import { elementCenter, faceCenter, faceNormal, meshEdges, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
 import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
-import { setMeshPreview, useMeshPreview } from '../lib/meshPreview.ts'
-import { getNode, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
+import { abortExtrude, confirmExtrude } from '../lib/extrudeActions.ts'
+import {
+  beginExtrudeSession,
+  consumeExtrudeRequest,
+  getExtrudeDistance,
+  isExtruding,
+  requestModalExtrude,
+  subscribeExtrudeDistance,
+  subscribeExtrudeRequest,
+  subscribeExtrudeStructure,
+  updateExtrudeSession,
+} from '../lib/extrudeSession.ts'
+import { armGizmo, gizmoBlocksPicking, ignoreRaycast, isOrbiting, releaseGizmo, setOrbiting } from '../lib/interaction.ts'
+import { pushLiveMesh, registerLiveMesh, restoreLiveMesh, writeMeshGeometry } from '../lib/liveMesh.ts'
+import { getNode, isAnyDragging, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
 
-const gizmoGuard = { active: false, until: 0 }
-
-function gizmoBlocksPicking() {
-  return gizmoGuard.active || performance.now() < gizmoGuard.until
-}
-
-function armGizmo() {
-  gizmoGuard.active = true
-}
-
-function releaseGizmo() {
-  gizmoGuard.active = false
-  gizmoGuard.until = performance.now() + 250
-}
+const sharedRaycaster = new THREE.Raycaster()
+const sharedNdc = new THREE.Vector2()
+const vWorld = new THREE.Vector3()
+const vScreen = new THREE.Vector3()
+const worldA = new THREE.Vector3()
+const worldB = new THREE.Vector3()
+const deltaQuaternion = new THREE.Quaternion()
+const inverseQuaternion = new THREE.Quaternion()
+const deltaEuler = new THREE.Euler()
 
 export function Viewport() {
   const snap = useEngine()
@@ -44,10 +53,10 @@ export function Viewport() {
         className="absolute inset-0"
         shadows={{ type: THREE.PCFShadowMap }}
         dpr={[1, 1.75]}
-        camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.05, far: 200 }}
+        camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.1, far: 160 }}
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
-          if (gizmoBlocksPicking()) return
+          if (isExtruding() || gizmoBlocksPicking()) return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -75,24 +84,7 @@ export function Viewport() {
           shadow-bias={-0.00025}
         />
         <directionalLight position={[-6, 4, -3]} intensity={0.45} color="#9eb6ff" />
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.001, 0]} receiveShadow raycast={() => null}>
-          <planeGeometry args={[80, 80]} />
-          <shadowMaterial opacity={0.28} />
-        </mesh>
-        <Grid
-          args={[40, 40]}
-          cellSize={0.5}
-          cellThickness={0.6}
-          cellColor="#2c384c"
-          sectionSize={2}
-          sectionThickness={1.15}
-          sectionColor="#46556e"
-          fadeDistance={28}
-          fadeStrength={1.5}
-          infiniteGrid
-          raycast={() => null}
-        />
-        <OriginAxes />
+        <StageGuides />
         <SceneNodes parentId={null} />
         <SelectionBounds ids={snap.view.selectionMode === 'object' ? summary.selectedIds : []} />
         {snap.view.selectionMode === 'object' ? <Gizmo /> : <SubGizmo />}
@@ -114,9 +106,13 @@ export function Viewport() {
             MIDDLE: THREE.MOUSE.ROTATE,
             RIGHT: null as unknown as THREE.MOUSE,
           }}
+          onStart={() => setOrbiting(true)}
+          onEnd={() => setOrbiting(false)}
         />
         <CameraRig />
+        <ExtrudeController />
       </Canvas>
+      <ExtrudeHud />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -150,6 +146,169 @@ export function Viewport() {
   )
 }
 
+const StageGuides = memo(function StageGuides() {
+  return (
+    <>
+      <ShadowCatcher />
+      <StudioGrid />
+      <OriginAxes />
+    </>
+  )
+})
+
+function ShadowCatcher() {
+  const mesh = useMemo(() => {
+    const geometry = new THREE.PlaneGeometry(80, 80)
+    const material = new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false })
+    const plane = new THREE.Mesh(geometry, material)
+    plane.rotation.x = -Math.PI / 2
+    plane.position.y = -0.02
+    plane.receiveShadow = true
+    plane.raycast = ignoreRaycast
+    plane.renderOrder = 0
+    return plane
+  }, [])
+  return <primitive object={mesh} />
+}
+
+function StudioGrid() {
+  const ref = useRef<THREE.Mesh>(null)
+  useLayoutEffect(() => {
+    const mesh = ref.current
+    if (!mesh) return
+    mesh.renderOrder = 1
+    mesh.raycast = ignoreRaycast
+    const material = mesh.material
+    if (!Array.isArray(material)) {
+      material.depthWrite = false
+      material.polygonOffset = true
+      material.polygonOffsetFactor = -2
+      material.polygonOffsetUnits = -2
+      material.transparent = true
+      material.needsUpdate = true
+    }
+  }, [])
+  return (
+    <Grid
+      ref={ref}
+      args={[40, 40]}
+      cellSize={0.5}
+      cellThickness={0.6}
+      cellColor="#2c384c"
+      sectionSize={2}
+      sectionThickness={1.15}
+      sectionColor="#46556e"
+      fadeDistance={28}
+      fadeStrength={1.5}
+      infiniteGrid
+      raycast={ignoreRaycast}
+      frustumCulled={false}
+    />
+  )
+}
+
+function ExtrudeHud() {
+  const active = useSyncExternalStore(subscribeExtrudeStructure, isExtruding, () => false)
+  const distance = useSyncExternalStore(subscribeExtrudeDistance, getExtrudeDistance, () => 0)
+  if (!active) return null
+  return (
+    <div
+      data-testid="extrude-hud"
+      className="pointer-events-none absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#f2d7a4]/40 bg-[#1a140c]/90 px-3 py-1.5 font-mono text-[12px] text-[#f2d7a4] shadow-lg backdrop-blur"
+    >
+      {formatExtrudeHud(distance)}
+    </div>
+  )
+}
+
+function ExtrudeController() {
+  const camera = useThree((state) => state.camera)
+  const gl = useThree((state) => state.gl)
+  const controls = useThree((state) => state.controls) as { enabled: boolean } | null
+  const pointer = useRef({ x: 0, y: 0 })
+
+  useFrame(() => {
+    if (controls) controls.enabled = !isExtruding()
+  })
+
+  useEffect(() => subscribeExtrudeRequest(() => {
+    const pending = consumeExtrudeRequest()
+    if (!pending || isExtruding()) return
+    const object = engine.getScene().objects[pending.objectId]
+    const node = getNode(pending.objectId)
+    if (!object?.mesh || !node || object.locked) return
+    node.updateWorldMatrix(true, false)
+    const rect = gl.domElement.getBoundingClientRect()
+    beginExtrudeSession({
+      objectId: pending.objectId,
+      faceIndex: pending.faceIndex,
+      baseMesh: object.mesh,
+      normalPixels: normalPixelsForFace(camera, rect.width, rect.height, node.matrixWorld, object.mesh, pending.faceIndex),
+      startPointer: { ...pointer.current },
+    })
+  }), [camera, gl])
+
+  useEffect(() => {
+    const dom = gl.domElement
+    const localPoint = (event: PointerEvent) => {
+      const rect = dom.getBoundingClientRect()
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    }
+    const onMove = (event: PointerEvent) => {
+      pointer.current = localPoint(event)
+      if (!isExtruding()) return
+      const view = engine.getView()
+      const snap = view.gridSnap || event.ctrlKey || event.metaKey ? view.snapTranslation : null
+      updateExtrudeSession(pointer.current, snap)
+    }
+    const onDown = (event: PointerEvent) => {
+      if (!isExtruding()) return
+      if (event.button === 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        confirmExtrude()
+      } else if (event.button === 2) {
+        event.preventDefault()
+        event.stopPropagation()
+        abortExtrude()
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerdown', onDown, true)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerdown', onDown, true)
+    }
+  }, [gl])
+
+  return null
+}
+
+function normalPixelsForFace(
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+  matrix: THREE.Matrix4,
+  mesh: EditableMesh,
+  faceIndex: number,
+) {
+  const center = faceCenter(mesh, faceIndex)
+  const normal = faceNormal(mesh, faceIndex)
+  worldA.set(center.x, center.y, center.z).applyMatrix4(matrix)
+  worldB.set(center.x + normal.x, center.y + normal.y, center.z + normal.z).applyMatrix4(matrix)
+  const start = projectToRect(camera, width, height, worldA)
+  const end = projectToRect(camera, width, height, worldB)
+  return { x: end.x - start.x, y: end.y - start.y }
+}
+
+function projectToRect(camera: THREE.Camera, width: number, height: number, world: THREE.Vector3) {
+  vScreen.copy(world).project(camera)
+  return {
+    x: (vScreen.x * 0.5 + 0.5) * width,
+    y: (1 - (vScreen.y * 0.5 + 0.5)) * height,
+  }
+}
+
 function SceneNodes({ parentId }: { parentId: string | null }) {
   const snap = useEngine()
   const children = Object.values(snap.scene.objects)
@@ -164,21 +323,24 @@ function SceneNodes({ parentId }: { parentId: string | null }) {
 
 function SceneNode({ object, children }: { object: SceneObject; children: ReactNode }) {
   const ref = useRef<THREE.Group>(null)
+  const meshRef = useRef<THREE.Mesh>(null)
+  const liveGeometry = useRef<THREE.BufferGeometry | null>(null)
+  const hoverPoint = useRef<THREE.Mesh>(null)
+  const hoverEdge = useRef<THREE.LineSegments>(null)
+  const hoverPositions = useMemo(() => new Float32Array(6), [])
   const snap = useEngine()
-  const preview = useMeshPreview()
   const camera = useThree((state) => state.camera)
   const size = useThree((state) => state.size)
   const selected = snap.scene.selection.includes(object.id)
   const [hovered, setHovered] = useState(false)
-  const [hoverElement, setHoverElement] = useState<{ kind: SubElementKind; index: number } | null>(null)
   const transformKey = canonical(object.transform)
-  const shownMesh = preview?.id === object.id ? preview.mesh : object.mesh
-  const meshKey = canonical(shownMesh ?? null)
+  const meshKey = canonical(object.mesh ?? null)
+  const geometryKey = canonical(object.geometry ?? null)
   const geometry = useMemo(() => {
-    if (shownMesh) return geometryFromMesh(shownMesh)
+    if (object.mesh) return geometryFromMesh(object.mesh)
     if (object.geometry) return buildGeometry(object.geometry)
     return null
-  }, [meshKey, object.geometry, shownMesh])
+  }, [meshKey, geometryKey, object.mesh, object.geometry])
 
   useEffect(() => () => geometry?.dispose(), [geometry])
 
@@ -202,20 +364,67 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
     node.visible = object.visible
   }, [object.id, object.visible, transformKey, object.transform])
 
+  useLayoutEffect(() => {
+    const mesh = meshRef.current
+    if (!mesh || !geometry) return
+    return registerLiveMesh(object.id, {
+      apply(live) {
+        const current = mesh.geometry ?? geometry
+        const next = writeMeshGeometry(current, live)
+        if (next !== current) {
+          mesh.geometry = next
+          if (liveGeometry.current && liveGeometry.current !== next && liveGeometry.current !== geometry) liveGeometry.current.dispose()
+          liveGeometry.current = next
+        }
+      },
+      restore() {
+        const live = liveGeometry.current
+        if (live) {
+          if (mesh.geometry === live) mesh.geometry = geometry
+          live.dispose()
+          liveGeometry.current = null
+        }
+        if (object.mesh && mesh.geometry === geometry) writeMeshGeometry(geometry, object.mesh)
+      },
+    })
+  }, [geometry, object.id, object.mesh])
+
+  useLayoutEffect(() => {
+    const mesh = meshRef.current
+    if (!mesh || !geometry) return
+    const live = liveGeometry.current
+    if (live && (isExtruding() || isDragging(object.id))) {
+      if (mesh.geometry !== live) mesh.geometry = live
+      return
+    }
+    if (live && live !== geometry) {
+      if (mesh.geometry === live) mesh.geometry = geometry
+      live.dispose()
+      liveGeometry.current = null
+    }
+    if (mesh.geometry !== geometry) mesh.geometry = geometry
+  })
+
+  const hideHover = () => {
+    if (hoverPoint.current) hoverPoint.current.visible = false
+    if (hoverEdge.current) hoverEdge.current.visible = false
+  }
+
   return (
     <group ref={ref}>
       {geometry && object.material && (
         <mesh
+          ref={meshRef}
           geometry={geometry}
           castShadow
           receiveShadow
           onPointerUp={(event) => {
-            if (!gizmoBlocksPicking()) return
+            if (!gizmoBlocksPicking() && !isExtruding()) return
             event.stopPropagation()
           }}
           onClick={(event) => {
             event.stopPropagation()
-            if (gizmoBlocksPicking()) return
+            if (gizmoBlocksPicking() || isExtruding()) return
             if (snap.view.selectionMode === 'object') {
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
@@ -224,13 +433,37 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
           }}
           onPointerMove={(event) => {
-            if (snap.view.selectionMode === 'object' || !selected) {
-              if (hoverElement) setHoverElement(null)
+            if (snap.view.selectionMode === 'object' || !selected || event.buttons !== 0 || shouldSkipHover(object.id)) {
+              hideHover()
               return
             }
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
-            const next = hit ? { kind: hit.kind, index: hit.index } : null
-            if (next?.kind !== hoverElement?.kind || next?.index !== hoverElement?.index) setHoverElement(next)
+            const sub = snap.scene.subSelection
+            const same = sub?.objectId === object.id && hit?.kind === sub.kind && hit.index === sub.index
+            if (!hit || same || hit.kind === 'face' || !object.mesh) {
+              hideHover()
+              return
+            }
+            if (hit.kind === 'vertex') {
+              const position = object.mesh.positions[hit.index]
+              hoverPoint.current?.position.set(position.x, position.y, position.z)
+              if (hoverPoint.current) hoverPoint.current.visible = Boolean(position)
+              if (hoverEdge.current) hoverEdge.current.visible = false
+              return
+            }
+            const edge = meshEdges(object.mesh)[hit.index]
+            const attribute = hoverEdge.current?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+            if (!edge || !attribute) {
+              hideHover()
+              return
+            }
+            const a = object.mesh.positions[edge.a]
+            const b = object.mesh.positions[edge.b]
+            attribute.setXYZ(0, a.x, a.y, a.z)
+            attribute.setXYZ(1, b.x, b.y, b.z)
+            attribute.needsUpdate = true
+            if (hoverPoint.current) hoverPoint.current.visible = false
+            if (hoverEdge.current) hoverEdge.current.visible = true
           }}
           onDoubleClick={(event) => {
             event.stopPropagation()
@@ -238,10 +471,13 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           }}
           onPointerOver={(event) => {
             event.stopPropagation()
+            if (isExtruding() || isAnyDragging()) return
             setHovered(true)
             document.body.style.cursor = 'pointer'
           }}
           onPointerOut={() => {
+            hideHover()
+            if (isExtruding() || isAnyDragging()) return
             setHovered(false)
             document.body.style.cursor = ''
           }}
@@ -259,16 +495,34 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           />
         </mesh>
       )}
-      {shownMesh && selected && snap.view.selectionMode !== 'object' && (
+      {geometry && (
+        <>
+          <mesh ref={hoverPoint} visible={false} raycast={ignoreRaycast}>
+            <sphereGeometry args={[0.028, 8, 6]} />
+            <meshBasicMaterial color="#f0c27a" depthTest={false} />
+          </mesh>
+          <lineSegments ref={hoverEdge} visible={false} raycast={ignoreRaycast}>
+            <bufferGeometry>
+              <bufferAttribute attach="attributes-position" args={[hoverPositions, 3]} />
+            </bufferGeometry>
+            <lineBasicMaterial color="#f0c27a" depthTest={false} />
+          </lineSegments>
+        </>
+      )}
+      {object.mesh && selected && snap.view.selectionMode !== 'object' && (
         <MeshOverlay
-          mesh={shownMesh}
-          hover={hoverElement}
+          objectId={object.id}
+          mesh={object.mesh}
           selected={snap.scene.subSelection?.objectId === object.id ? snap.scene.subSelection : null}
         />
       )}
       {children}
     </group>
   )
+}
+
+function shouldSkipHover(id: string) {
+  return isAnyDragging() || isDragging(id) || isOrbiting() || gizmoBlocksPicking() || isExtruding()
 }
 
 function pickAt(
@@ -280,22 +534,29 @@ function pickAt(
   mode: SelectionMode,
 ) {
   if (!object.mesh || !node || mode === 'object') return null
+  sharedNdc.set(event.pointer.x, event.pointer.y)
+  sharedRaycaster.setFromCamera(sharedNdc, camera)
   node.updateWorldMatrix(true, false)
   const matrix = node.matrixWorld
   const localToWorld = (point: Vec3) => {
-    const vector = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(matrix)
-    return { x: vector.x, y: vector.y, z: vector.z }
+    vWorld.set(point.x, point.y, point.z).applyMatrix4(matrix)
+    return { x: vWorld.x, y: vWorld.y, z: vWorld.z }
   }
   const worldToScreen = (point: Vec3) => {
-    const vector = new THREE.Vector3(point.x, point.y, point.z).project(camera)
-    return { x: (vector.x * 0.5 + 0.5) * size.width, y: (1 - (vector.y * 0.5 + 0.5)) * size.height }
+    vScreen.set(point.x, point.y, point.z).project(camera)
+    return {
+      x: (vScreen.x * 0.5 + 0.5) * size.width,
+      y: (1 - (vScreen.y * 0.5 + 0.5)) * size.height,
+    }
   }
+  const origin = sharedRaycaster.ray.origin
+  const direction = sharedRaycaster.ray.direction
   return pickSubElement({
     mesh: object.mesh,
     localToWorld,
     worldToScreen,
-    rayOrigin: { x: event.ray.origin.x, y: event.ray.origin.y, z: event.ray.origin.z },
-    rayDirection: { x: event.ray.direction.x, y: event.ray.direction.y, z: event.ray.direction.z },
+    rayOrigin: { x: origin.x, y: origin.y, z: origin.z },
+    rayDirection: { x: direction.x, y: direction.y, z: direction.z },
     pointer: {
       x: (event.pointer.x * 0.5 + 0.5) * size.width,
       y: (1 - (event.pointer.y * 0.5 + 0.5)) * size.height,
@@ -334,7 +595,7 @@ function SelectionBar() {
           disabled={sub?.kind !== 'face'}
           className="rounded-full px-2.5 py-1 text-[11px] tracking-wide text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
           onClick={() => {
-            if (sub?.kind === 'face') engine.execute('extrude_face', { id: sub.objectId, faceIndex: sub.index, distance: 0.25 }, { source: 'human' })
+            if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
           }}
         >
           Extrude
@@ -349,102 +610,182 @@ function SelectionBar() {
 }
 
 function MeshOverlay({
+  objectId,
   mesh,
-  hover,
   selected,
 }: {
+  objectId: string
   mesh: EditableMesh
-  hover: { kind: SubElementKind; index: number } | null
   selected: { kind: SubElementKind; index: number } | null
 }) {
-  const edgePositions = useMemo(() => {
-    const data: number[] = []
-    for (const edge of meshEdges(mesh)) {
-      const a = mesh.positions[edge.a]
-      const b = mesh.positions[edge.b]
-      data.push(a.x, a.y, a.z, b.x, b.y, b.z)
-    }
-    return new Float32Array(data)
-  }, [mesh])
-  const vertexPositions = useMemo(() => new Float32Array(mesh.positions.flatMap((position) => [position.x, position.y, position.z])), [mesh])
-  const selectedEdge = selected?.kind === 'edge' ? meshEdges(mesh)[selected.index] : undefined
-  const hoverEdge = hover?.kind === 'edge' ? meshEdges(mesh)[hover.index] : undefined
-  const faceGeometry = useMemo(() => {
-    if (selected?.kind !== 'face') return null
-    const face = mesh.faces[selected.index]
-    if (!face) return null
-    const normal = faceNormal(mesh, selected.index)
-    const positions: number[] = []
-    for (let i = 1; i < face.length - 1; i += 1) {
-      for (const corner of [0, i, i + 1]) {
-        const point = mesh.positions[face[corner]]
-        positions.push(point.x + normal.x * 0.004, point.y + normal.y * 0.004, point.z + normal.z * 0.004)
-      }
-    }
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-    return geometry
+  const edgeGeo = useRef<THREE.BufferGeometry>(null)
+  const pointGeo = useRef<THREE.BufferGeometry>(null)
+  const faceGeo = useRef<THREE.BufferGeometry>(null)
+  const selectedEdgeGeo = useRef<THREE.BufferGeometry>(null)
+  const selectedPoint = useRef<THREE.Mesh>(null)
+  const faceMesh = useRef<THREE.Mesh>(null)
+  const selectedEdge = useRef<THREE.LineSegments>(null)
+  const selectedRef = useRef(selected)
+  const meshRef = useRef(mesh)
+  selectedRef.current = selected
+  meshRef.current = mesh
+
+  const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
+    writeEdges(edgeGeo.current, live)
+    writePoints(pointGeo.current, live)
+    const faceVisible = writeSelectedFace(faceGeo.current, live, current)
+    if (faceMesh.current) faceMesh.current.visible = faceVisible
+    const edgeVisible = writeSelectedEdge(selectedEdgeGeo.current, live, current)
+    if (selectedEdge.current) selectedEdge.current.visible = edgeVisible
+    const point = selectedPoint.current
+    if (!point) return
+    if (current?.kind === 'vertex' && live.positions[current.index]) {
+      const position = live.positions[current.index]
+      point.position.set(position.x, position.y, position.z)
+      point.visible = true
+    } else point.visible = false
+  }
+
+  useLayoutEffect(() => {
+    paint(mesh, selected)
   }, [mesh, selected])
 
+  useLayoutEffect(() => {
+    return registerLiveMesh(objectId, {
+      apply: (live) => paint(live, selectedRef.current),
+      restore: () => paint(meshRef.current, selectedRef.current),
+    })
+  }, [objectId])
+
   return (
-    <group raycast={() => null}>
-      <lineSegments raycast={() => null}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[edgePositions, 3]} />
-        </bufferGeometry>
-        <lineBasicMaterial color="#8aa0b8" transparent opacity={0.85} />
+    <group raycast={ignoreRaycast}>
+      <lineSegments raycast={ignoreRaycast}>
+        <bufferGeometry ref={edgeGeo} />
+        <lineBasicMaterial color="#8aa0b8" transparent opacity={0.85} depthWrite={false} />
       </lineSegments>
-      <points raycast={() => null}>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[vertexPositions, 3]} />
-        </bufferGeometry>
+      <points raycast={ignoreRaycast}>
+        <bufferGeometry ref={pointGeo} />
         <pointsMaterial color="#d5deea" size={5} sizeAttenuation={false} />
       </points>
-      {selected?.kind === 'vertex' && mesh.positions[selected.index] && (
-        <mesh position={[mesh.positions[selected.index].x, mesh.positions[selected.index].y, mesh.positions[selected.index].z]} raycast={() => null}>
-          <sphereGeometry args={[0.035, 12, 8]} />
-          <meshBasicMaterial color="#8ee0c6" depthTest={false} />
-        </mesh>
-      )}
-      {hover?.kind === 'vertex' && hover.index !== selected?.index && mesh.positions[hover.index] && (
-        <mesh position={[mesh.positions[hover.index].x, mesh.positions[hover.index].y, mesh.positions[hover.index].z]} raycast={() => null}>
-          <sphereGeometry args={[0.028, 10, 8]} />
-          <meshBasicMaterial color="#f0c27a" depthTest={false} />
-        </mesh>
-      )}
-      {selectedEdge && <EdgeLine mesh={mesh} a={selectedEdge.a} b={selectedEdge.b} color="#8ee0c6" />}
-      {hoverEdge && hover?.index !== selected?.index && <EdgeLine mesh={mesh} a={hoverEdge.a} b={hoverEdge.b} color="#f0c27a" />}
-      {faceGeometry && (
-        <mesh geometry={faceGeometry} raycast={() => null}>
-          <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} />
-        </mesh>
-      )}
+      <mesh ref={selectedPoint} visible={false} raycast={ignoreRaycast}>
+        <sphereGeometry args={[0.035, 10, 8]} />
+        <meshBasicMaterial color="#8ee0c6" depthTest={false} />
+      </mesh>
+      <lineSegments ref={selectedEdge} visible={false} raycast={ignoreRaycast}>
+        <bufferGeometry ref={selectedEdgeGeo} />
+        <lineBasicMaterial color="#8ee0c6" depthTest={false} />
+      </lineSegments>
+      <mesh ref={faceMesh} visible={false} raycast={ignoreRaycast}>
+        <bufferGeometry ref={faceGeo} />
+        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
     </group>
   )
 }
 
-function EdgeLine({ mesh, a, b, color }: { mesh: EditableMesh; a: number; b: number; color: string }) {
-  const positions = useMemo(() => {
-    const start = mesh.positions[a]
-    const end = mesh.positions[b]
-    return new Float32Array([start.x, start.y, start.z, end.x, end.y, end.z])
-  }, [a, b, mesh])
-  return (
-    <lineSegments raycast={() => null}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-      </bufferGeometry>
-      <lineBasicMaterial color={color} depthTest={false} />
-    </lineSegments>
-  )
+function ensurePositions(geometry: THREE.BufferGeometry, floats: number) {
+  let attribute = geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+  if (!attribute || attribute.array.length !== floats) {
+    attribute = new THREE.BufferAttribute(new Float32Array(floats), 3)
+    geometry.setAttribute('position', attribute)
+  }
+  return attribute
+}
+
+function writeEdges(geometry: THREE.BufferGeometry | null, mesh: EditableMesh) {
+  if (!geometry) return
+  const edges = meshEdges(mesh)
+  const attribute = ensurePositions(geometry, Math.max(edges.length, 1) * 6)
+  const array = attribute.array as Float32Array
+  let offset = 0
+  for (const edge of edges) {
+    const a = mesh.positions[edge.a]
+    const b = mesh.positions[edge.b]
+    array[offset++] = a.x
+    array[offset++] = a.y
+    array[offset++] = a.z
+    array[offset++] = b.x
+    array[offset++] = b.y
+    array[offset++] = b.z
+  }
+  attribute.needsUpdate = true
+  geometry.computeBoundingSphere()
+}
+
+function writePoints(geometry: THREE.BufferGeometry | null, mesh: EditableMesh) {
+  if (!geometry) return
+  const attribute = ensurePositions(geometry, Math.max(mesh.positions.length, 1) * 3)
+  const array = attribute.array as Float32Array
+  let offset = 0
+  for (const position of mesh.positions) {
+    array[offset++] = position.x
+    array[offset++] = position.y
+    array[offset++] = position.z
+  }
+  attribute.needsUpdate = true
+  geometry.computeBoundingSphere()
+}
+
+function writeSelectedFace(
+  geometry: THREE.BufferGeometry | null,
+  mesh: EditableMesh,
+  selected: { kind: SubElementKind; index: number } | null,
+) {
+  if (!geometry || selected?.kind !== 'face') return false
+  const face = mesh.faces[selected.index]
+  if (!face || face.length < 3) return false
+  const normal = faceNormal(mesh, selected.index)
+  const triangles = Math.max(face.length - 2, 0)
+  const attribute = ensurePositions(geometry, triangles * 9)
+  const array = attribute.array as Float32Array
+  let offset = 0
+  for (let i = 1; i < face.length - 1; i += 1) {
+    for (const corner of [0, i, i + 1]) {
+      const point = mesh.positions[face[corner]]
+      array[offset++] = point.x + normal.x * 0.004
+      array[offset++] = point.y + normal.y * 0.004
+      array[offset++] = point.z + normal.z * 0.004
+    }
+  }
+  attribute.needsUpdate = true
+  geometry.computeBoundingSphere()
+  return true
+}
+
+function writeSelectedEdge(
+  geometry: THREE.BufferGeometry | null,
+  mesh: EditableMesh,
+  selected: { kind: SubElementKind; index: number } | null,
+) {
+  if (!geometry || selected?.kind !== 'edge') return false
+  const edge = meshEdges(mesh)[selected.index]
+  if (!edge) return false
+  const attribute = ensurePositions(geometry, 6)
+  const a = mesh.positions[edge.a]
+  const b = mesh.positions[edge.b]
+  const array = attribute.array as Float32Array
+  array[0] = a.x
+  array[1] = a.y
+  array[2] = a.z
+  array[3] = b.x
+  array[4] = b.y
+  array[5] = b.z
+  attribute.needsUpdate = true
+  return true
 }
 
 function SubGizmo() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
   const helper = useMemo(() => new THREE.Object3D(), [])
+  const controls = useRef<{ enabled: boolean } | null>(null)
   const drag = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 } | null>(null)
+  const preview = useRef<EditableMesh | null>(null)
   const object = sub ? snap.scene.objects[sub.objectId] : undefined
+
+  useFrame(() => {
+    if (controls.current) controls.current.enabled = !isExtruding()
+  })
 
   useLayoutEffect(() => {
     const node = sub ? getNode(sub.objectId) : undefined
@@ -464,6 +805,9 @@ function SubGizmo() {
   const snapOn = snap.view.gridSnap
   return (
     <TransformControls
+      ref={(node) => {
+        controls.current = node as { enabled: boolean } | null
+      }}
       object={helper}
       mode={snap.view.transformMode}
       space="local"
@@ -475,48 +819,48 @@ function SubGizmo() {
         armGizmo()
         setDragging(sub.objectId, true)
         drag.current = { position: helper.position.clone(), quaternion: helper.quaternion.clone(), scale: helper.scale.clone() }
+        preview.current = { positions: object.mesh!.positions.map((position) => ({ ...position })), faces: object.mesh!.faces, edited: true }
       }}
       onObjectChange={() => {
         const start = drag.current
         const mesh = object.mesh
-        if (!start || !mesh || !sub) return
-        setMeshPreview({ id: sub.objectId, mesh: previewFromHelper(mesh, sub.kind, sub.index, helper, start) })
+        const target = preview.current
+        if (!start || !mesh || !sub || !target) return
+        const change = deltaFromHelper(helper, start)
+        if (!change) {
+          pushLiveMesh(sub.objectId, mesh)
+          return
+        }
+        transformSubElementInto(mesh, target, sub.kind, sub.index, change)
+        pushLiveMesh(sub.objectId, target)
       }}
       onMouseUp={() => {
         const start = drag.current
         const mesh = object.mesh
         setDragging(sub.objectId, false)
         releaseGizmo()
-        if (!start || !mesh || !sub) {
-          setMeshPreview(null)
+        const change = start && mesh && sub ? deltaFromHelper(helper, start) : null
+        preview.current = null
+        if (!change || !sub) {
+          if (sub) restoreLiveMesh(sub.objectId)
           return
         }
-        const change = deltaFromHelper(helper, start)
-        setMeshPreview(null)
-        if (change) engine.execute('transform_sub_element', { id: sub.objectId, kind: sub.kind, index: sub.index, ...change }, { source: 'human' })
+        const result = engine.execute('transform_sub_element', { id: sub.objectId, kind: sub.kind, index: sub.index, ...change }, { source: 'human' })
+        if (!result.ok) restoreLiveMesh(sub.objectId)
       }}
     />
   )
 }
 
-function previewFromHelper(
-  mesh: EditableMesh,
-  kind: SubElementKind,
-  index: number,
-  helper: THREE.Object3D,
-  start: { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 },
-) {
-  return transformSubElement(mesh, kind, index, deltaFromHelper(helper, start) ?? {})
-}
-
 function deltaFromHelper(helper: THREE.Object3D, start: { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }) {
   const translate = { x: helper.position.x - start.position.x, y: helper.position.y - start.position.y, z: helper.position.z - start.position.z }
-  const quaternion = helper.quaternion.clone().multiply(start.quaternion.clone().invert())
-  const euler = new THREE.Euler().setFromQuaternion(quaternion, 'XYZ')
+  inverseQuaternion.copy(start.quaternion).invert()
+  deltaQuaternion.copy(helper.quaternion).multiply(inverseQuaternion)
+  deltaEuler.setFromQuaternion(deltaQuaternion, 'XYZ')
   const rotate = {
-    x: THREE.MathUtils.radToDeg(euler.x),
-    y: THREE.MathUtils.radToDeg(euler.y),
-    z: THREE.MathUtils.radToDeg(euler.z),
+    x: THREE.MathUtils.radToDeg(deltaEuler.x),
+    y: THREE.MathUtils.radToDeg(deltaEuler.y),
+    z: THREE.MathUtils.radToDeg(deltaEuler.z),
   }
   const scale = {
     x: helper.scale.x / (start.scale.x || 1),
@@ -535,7 +879,12 @@ function Gizmo() {
   const primary = snap.scene.selection[snap.scene.selection.length - 1]
   const object = primary ? snap.scene.objects[primary] : undefined
   const [target, setTarget] = useState<THREE.Object3D | null>(null)
+  const controls = useRef<{ enabled: boolean } | null>(null)
   const dragStart = useRef<Transform | null>(null)
+
+  useFrame(() => {
+    if (controls.current) controls.current.enabled = !isExtruding()
+  })
 
   useLayoutEffect(() => {
     const node = primary ? getNode(primary) ?? null : null
@@ -546,6 +895,9 @@ function Gizmo() {
   const snapOn = snap.view.gridSnap
   return (
     <TransformControls
+      ref={(node) => {
+        controls.current = node as { enabled: boolean } | null
+      }}
       object={target}
       mode={snap.view.transformMode}
       space={snap.view.space}
@@ -584,7 +936,7 @@ function BoundsHelper({ id }: { id: string }) {
       material.transparent = true
       material.opacity = 0.95
     }
-    box.raycast = () => {}
+    box.raycast = ignoreRaycast
     box.renderOrder = 5
     return box
   }, [])
@@ -598,7 +950,14 @@ function BoundsHelper({ id }: { id: string }) {
 function OriginAxes() {
   const axes = useMemo(() => {
     const helper = new THREE.AxesHelper(1.1)
-    helper.raycast = () => {}
+    helper.raycast = ignoreRaycast
+    helper.renderOrder = 2
+    const material = helper.material as THREE.LineBasicMaterial
+    material.depthWrite = false
+    material.transparent = true
+    material.polygonOffset = true
+    material.polygonOffsetFactor = -4
+    material.polygonOffsetUnits = -4
     return helper
   }, [])
   return <primitive object={axes} />

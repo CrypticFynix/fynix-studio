@@ -23,3 +23,7 @@ export function setDragging(id: string, active: boolean) {
 export function isDragging(id: string) {
   return dragging.has(id)
 }
+
+export function isAnyDragging() {
+  return dragging.size > 0
+}

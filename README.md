@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.2 adds orbit on middle-click, pan on Shift+middle-click, T/R/S transform keys, and vertex, edge, and face editing with single-face extrusion.
+Version 0.2 adds orbit on middle-click, pan on Shift+middle-click, T/R/S transform keys, and vertex, edge, and face editing. Face extrusion follows the mouse until you click to confirm. The workspace starts empty, and AI Studio stays collapsed until you open it.
 
 ## Run it
 
@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Open [http://127.0.0.1:4730](http://127.0.0.1:4730). The robot starter scene loads so there is something to select.
+Open [http://127.0.0.1:4730](http://127.0.0.1:4730). The stage starts blank. Load Robot, Cottage, or Workshop from the outliner or the Examples menu when you want a starter scene.
 
 Desktop window (starts the same dev server, then Electron):
 
@@ -29,7 +29,8 @@ npm run build
 ## What you can do
 
 - Add boxes, spheres, cylinders, cones, tori, and planes. Dimensions stay parametric.
-- Move, rotate, and scale with the gizmo (`W` `E` `R`), world or local axes, and optional grid snap.
+- Move, rotate, and scale with the gizmo (`T` `R` `S`), world or local axes, and optional grid snap.
+- Select a face and press `E` to extrude. Move the mouse along the face normal, then click or press Enter. Escape or right-click cancels. `executeCommand('extrude_face', { id, faceIndex, distance })` still applies that distance immediately.
 - Orbit the view, jump to perspective / top / front / right, and frame the selection with `F`.
 - Rename, hide, lock, parent, group, duplicate, and delete from the outliner.
 - Edit PBR materials and read world bounds in the inspector.

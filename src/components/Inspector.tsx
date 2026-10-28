@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { GEOMETRY_FIELDS } from '../core/geometry.ts'
 import { MATERIAL_PRESETS, PRESET_NAMES } from '../core/materials.ts'
 import { summarize } from '../core/summary.ts'
@@ -6,6 +6,7 @@ import { isAncestor } from '../core/graph.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { formatNumber } from '../lib/utils.ts'
 import { getNode, setDragging } from '../lib/nodes.ts'
+import { requestModalExtrude } from '../lib/extrudeSession.ts'
 import { engine } from '../studio.ts'
 import { NumericField } from './NumericField.tsx'
 import { ScrollArea } from './ui/scroll-area.tsx'
@@ -245,19 +246,15 @@ function MaterialSlider({ label, value, disabled, onChange }: { label: string; v
 }
 
 function ExtrudeControl({ id, faceIndex, disabled }: { id: string; faceIndex: number; disabled: boolean }) {
-  const [distance, setDistance] = useState(0.25)
   return (
-    <div className="space-y-2">
-      <NumericField label="Dist" value={distance} step={0.05} disabled={disabled} onCommit={setDistance} />
-      <button
-        type="button"
-        disabled={disabled}
-        className="h-8 w-full rounded-md bg-[#8ee0c6] text-xs font-medium text-[#10241c] disabled:opacity-40"
-        onClick={() => engine.execute('extrude_face', { id, faceIndex, distance }, { source: 'human' })}
-      >
-        Extrude face (E)
-      </button>
-    </div>
+    <button
+      type="button"
+      disabled={disabled}
+      className="h-8 w-full rounded-md bg-[#8ee0c6] text-xs font-medium text-[#10241c] disabled:opacity-40"
+      onClick={() => requestModalExtrude(id, faceIndex)}
+    >
+      Extrude face (E)
+    </button>
   )
 }
 

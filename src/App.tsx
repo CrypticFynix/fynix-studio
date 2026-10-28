@@ -8,6 +8,9 @@ import { Viewport } from './components/Viewport.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import { useEngine } from './hooks/useEngine.ts'
 import { selectionModeForKey, transformModeForKey } from './core/shortcuts.ts'
+import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
+import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
+import { requestModalExtrude } from './lib/extrudeSession.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
 
@@ -16,7 +19,7 @@ export default function App() {
   const compact = useMediaQuery('(max-width: 1100px)')
   const [leftOpen, setLeftOpen] = useState(false)
   const [rightOpen, setRightOpen] = useState(false)
-  const [aiOpen, setAiOpen] = useState(true)
+  const [aiOpen, setAiOpen] = useState(() => readAiStudioOpen(browserStorage()))
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const latestError = [...snap.log].reverse().find((entry) => !entry.ok && entry.command !== 'undo' && entry.command !== 'redo')
@@ -68,12 +71,19 @@ export default function App() {
       if (transform) engine.execute('set_transform_mode', { mode: transform }, { source: 'human' })
       const selectionMode = selectionModeForKey(event.key)
       if (selectionMode) engine.execute('set_selection_mode', { mode: selectionMode }, { source: 'human' })
-      if (key === 'e') {
+      if (key === 'e' && !meta && !event.altKey) {
         const sub = engine.getScene().subSelection
-        if (sub?.kind === 'face') engine.execute('extrude_face', { id: sub.objectId, faceIndex: sub.index, distance: 0.25 }, { source: 'human' })
+        if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
+      }
+      if (event.key === 'Enter' && confirmExtrude()) {
+        event.preventDefault()
+        return
       }
       if (key === 'f') engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
-      if (event.key === 'Escape') engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
+      if (event.key === 'Escape') {
+        if (abortExtrude()) return
+        engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
+      }
       if (event.key === '?') setShortcutsOpen(true)
       if (event.key === '/') {
         event.preventDefault()
@@ -129,7 +139,14 @@ export default function App() {
             </button>
           )}
         </div>
-        <AIStudio open={aiOpen} onToggle={() => setAiOpen((open) => !open)} />
+        <AIStudio
+          open={aiOpen}
+          onToggle={() => setAiOpen((open) => {
+            const next = !open
+            writeAiStudioOpen(browserStorage(), next)
+            return next
+          })}
+        />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </TooltipProvider>

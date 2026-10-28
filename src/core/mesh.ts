@@ -131,23 +131,48 @@ export function transformSubElement(
   index: number,
   change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
 ): EditableMesh {
-  const indices = elementVertexIndices(mesh, kind, index)
+  const target: EditableMesh = { positions: [], faces: [], edited: true }
+  transformSubElementInto(mesh, target, kind, index, change)
+  target.faces = mesh.faces.map((face) => [...face])
+  return target
+}
+
+/** Writes a sub-element transform into `target`, reusing its position objects when the topology matches. */
+export function transformSubElementInto(
+  source: EditableMesh,
+  target: EditableMesh,
+  kind: SubElementKind,
+  index: number,
+  change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
+): EditableMesh {
+  if (target.positions.length !== source.positions.length) {
+    target.positions = source.positions.map((position) => ({ ...position }))
+  } else {
+    for (let i = 0; i < source.positions.length; i += 1) {
+      const from = source.positions[i]
+      const to = target.positions[i]
+      to.x = from.x
+      to.y = from.y
+      to.z = from.z
+    }
+  }
+  target.faces = source.faces
+  target.edited = true
+  const indices = elementVertexIndices(source, kind, index)
   if (indices.length === 0) throw new Error(`No ${kind} #${index} on this mesh.`)
-  const center = average(indices.map((vertex) => mesh.positions[vertex]))
-  const positions = mesh.positions.map((position) => ({ ...position }))
+  const center = average(indices.map((vertex) => source.positions[vertex]))
   for (const vertex of indices) {
-    const current = positions[vertex]
+    const current = source.positions[vertex]
     let offset = { x: current.x - center.x, y: current.y - center.y, z: current.z - center.z }
     if (change.scale) offset = { x: offset.x * change.scale.x, y: offset.y * change.scale.y, z: offset.z * change.scale.z }
     if (change.rotate) offset = rotateEuler(offset, change.rotate)
     const translate = change.translate ?? { x: 0, y: 0, z: 0 }
-    positions[vertex] = {
-      x: center.x + offset.x + translate.x,
-      y: center.y + offset.y + translate.y,
-      z: center.z + offset.z + translate.z,
-    }
+    const slot = target.positions[vertex]
+    slot.x = center.x + offset.x + translate.x
+    slot.y = center.y + offset.y + translate.y
+    slot.z = center.z + offset.z + translate.z
   }
-  return { positions, faces: mesh.faces.map((face) => [...face]), edited: true }
+  return target
 }
 
 export function moveVertices(mesh: EditableMesh, updates: Array<{ index: number; position: Vec3 }>): EditableMesh {

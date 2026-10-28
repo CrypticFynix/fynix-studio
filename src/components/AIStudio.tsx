@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { interpretInput } from '../core/parser.ts'
 import { useBridgeConnected } from '../bridge/status.ts'
 import { useEngine } from '../hooks/useEngine.ts'
+import { browserStorage, readAiStudioTab, writeAiStudioTab, type AiStudioTab } from '../lib/aiStudioPrefs.ts'
 import { cn } from '../lib/utils.ts'
 import { engine } from '../studio.ts'
 import { Button } from './ui/button.tsx'
@@ -43,8 +44,9 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
   const [prompt, setPrompt] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState<AiStudioTab>(() => readAiStudioTab(browserStorage()))
   const [settings, setSettings] = useState<LlmSettings>(() => loadLlmSettings())
-  const summary = useMemo(() => summarizeScene(snap.revision), [snap.revision])
+  const summary = useMemo(() => (open ? summarizeScene(snap.revision) : null), [open, snap.revision])
   const tools = useMemo(() => engine.getToolsSchema(), [])
 
   function saveSettings(next: LlmSettings) {
@@ -131,7 +133,7 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
         <span className={cn('rounded-full px-2 py-0.5 text-[10px] tracking-wide', connected ? 'bg-[#16362c] text-[#8ee0c6]' : 'bg-secondary text-muted-foreground')}>
           {connected ? 'Bridge live' : 'Bridge waiting'}
         </span>
-        <button type="button" className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground" aria-label={open ? 'Collapse AI studio' : 'Expand AI studio'} onClick={onToggle}>
+        <button type="button" className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground" aria-expanded={open} aria-label={open ? 'Collapse AI studio' : 'Expand AI studio'} onClick={onToggle}>
           {open ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
         </button>
       </div>
@@ -176,7 +178,14 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
             </div>
             {note && <p className="text-xs text-[#f0b4a8]">{note}</p>}
           </div>
-          <Tabs defaultValue="log" className="min-h-0">
+          <Tabs
+            value={tab}
+            onValueChange={(value) => {
+              setTab(value as AiStudioTab)
+              writeAiStudioTab(browserStorage(), value)
+            }}
+            className="min-h-0"
+          >
             <TabsList>
               <TabsTrigger value="log">Command log</TabsTrigger>
               <TabsTrigger value="scene">Scene context</TabsTrigger>
@@ -206,7 +215,7 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
               </ScrollArea>
             </TabsContent>
             <TabsContent value="scene">
-              <JsonBlock value={summary} />
+              {summary && <JsonBlock value={summary} />}
             </TabsContent>
             <TabsContent value="tools">
               <ScrollArea className="h-[92px]">
