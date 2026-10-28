@@ -1,0 +1,378 @@
+import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import * as THREE from 'three'
+import { canonical } from '../core/canonical.ts'
+import { buildGeometry } from '../core/geometry.ts'
+import { summarize } from '../core/summary.ts'
+import type { SceneObject, Transform } from '../core/types.ts'
+import { useEngine } from '../hooks/useEngine.ts'
+import { getNode, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
+import { engine } from '../studio.ts'
+
+const skipSelectionClear = { current: false }
+
+export function Viewport() {
+  const snap = useEngine()
+  const summary = useMemo(() => summarize(snap.scene), [snap.scene])
+  const meshes = summary.objects.filter((object) => object.kind === 'mesh')
+  const vertices = meshes.reduce((sum, object) => sum + object.vertexCount, 0)
+  const triangles = meshes.reduce((sum, object) => sum + object.triangleCount, 0)
+  const primary = summary.primarySelection
+  const primaryObject = summary.objects.find((object) => object.id === primary)
+
+  return (
+    <div className="relative min-w-0 flex-1">
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,#2a3548_0%,#151a23_46%,#0c0f14_100%)]" />
+      <Canvas
+        className="absolute inset-0"
+        shadows
+        dpr={[1, 1.75]}
+        camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.05, far: 200 }}
+        gl={{ antialias: true, alpha: true }}
+        onPointerMissed={() => {
+          if (skipSelectionClear.current) {
+            skipSelectionClear.current = false
+            return
+          }
+          engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
+        }}
+        onCreated={({ gl }) => {
+          gl.toneMapping = THREE.ACESFilmicToneMapping
+          gl.toneMappingExposure = 1.05
+          gl.setClearColor(0x000000, 0)
+        }}
+      >
+        <color attach="background" args={['#151a23']} />
+        <fog attach="fog" args={['#12161e', 18, 46]} />
+        <hemisphereLight args={['#d5e2ff', '#3a2a22', 0.55]} />
+        <ambientLight intensity={0.28} />
+        <directionalLight
+          position={[7, 11, 6]}
+          intensity={2.4}
+          castShadow
+          shadow-mapSize-width={2048}
+          shadow-mapSize-height={2048}
+          shadow-camera-near={1}
+          shadow-camera-far={40}
+          shadow-camera-left={-12}
+          shadow-camera-right={12}
+          shadow-camera-top={12}
+          shadow-camera-bottom={-12}
+          shadow-bias={-0.00025}
+        />
+        <directionalLight position={[-6, 4, -3]} intensity={0.45} color="#9eb6ff" />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.001, 0]} receiveShadow raycast={() => null}>
+          <planeGeometry args={[80, 80]} />
+          <shadowMaterial opacity={0.28} />
+        </mesh>
+        <Grid
+          args={[40, 40]}
+          cellSize={0.5}
+          cellThickness={0.6}
+          cellColor="#2c384c"
+          sectionSize={2}
+          sectionThickness={1.15}
+          sectionColor="#46556e"
+          fadeDistance={28}
+          fadeStrength={1.5}
+          infiniteGrid
+          raycast={() => null}
+        />
+        <OriginAxes />
+        <SceneNodes parentId={null} />
+        <SelectionBounds ids={summary.selectedIds} />
+        <Gizmo />
+        <OrbitControls
+          makeDefault
+          enableDamping
+          dampingFactor={0.12}
+          rotateSpeed={0.85}
+          zoomSpeed={0.85}
+          panSpeed={0.8}
+          minDistance={0.4}
+          maxDistance={80}
+          target={[0, 1.15, 0]}
+        />
+        <CameraRig />
+      </Canvas>
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          {(['perspective', 'top', 'front', 'right'] as const).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="rounded-full border border-white/10 bg-[#10141bcc] px-2.5 py-1 text-[11px] tracking-wide text-[#d5dbe6] backdrop-blur hover:border-[#8ee0c6] hover:text-white"
+              onClick={() => engine.execute('focus_camera', { preset }, { source: 'human' })}
+            >
+              {preset === 'perspective' ? 'Persp' : preset[0].toUpperCase() + preset.slice(1)}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="rounded-full border border-white/10 bg-[#10141bcc] px-2.5 py-1 text-[11px] tracking-wide text-[#d5dbe6] backdrop-blur hover:border-[#8ee0c6] hover:text-white"
+            onClick={() => engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })}
+          >
+            Focus
+          </button>
+        </div>
+        <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#c5cedd] backdrop-blur">
+          {summary.objectCount} objects · {vertices.toLocaleString()} verts · {triangles.toLocaleString()} tris
+          {primaryObject ? ` · ${primaryObject.name}` : ''}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SceneNodes({ parentId }: { parentId: string | null }) {
+  const snap = useEngine()
+  const children = Object.values(snap.scene.objects)
+    .filter((object) => object.parentId === parentId)
+    .sort((a, b) => a.createdIndex - b.createdIndex)
+  return children.map((object) => (
+    <SceneNode key={object.id} object={object}>
+      <SceneNodes parentId={object.id} />
+    </SceneNode>
+  ))
+}
+
+function SceneNode({ object, children }: { object: SceneObject; children: ReactNode }) {
+  const ref = useRef<THREE.Group>(null)
+  const snap = useEngine()
+  const selected = snap.scene.selection.includes(object.id)
+  const [hovered, setHovered] = useState(false)
+  const transformKey = canonical(object.transform)
+  const geometryKey = canonical(object.geometry ?? null)
+  const geometry = useMemo(() => (object.geometry ? buildGeometry(object.geometry) : null), [geometryKey, object.geometry])
+
+  useEffect(() => () => geometry?.dispose(), [geometry])
+
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    registerNode(object.id, node)
+    return () => unregisterNode(object.id, node)
+  }, [object.id])
+
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node || isDragging(object.id)) return
+    node.position.set(object.transform.position.x, object.transform.position.y, object.transform.position.z)
+    node.rotation.set(
+      THREE.MathUtils.degToRad(object.transform.rotation.x),
+      THREE.MathUtils.degToRad(object.transform.rotation.y),
+      THREE.MathUtils.degToRad(object.transform.rotation.z),
+    )
+    node.scale.set(object.transform.scale.x, object.transform.scale.y, object.transform.scale.z)
+    node.visible = object.visible
+  }, [object.id, object.visible, transformKey, object.transform])
+
+  return (
+    <group ref={ref}>
+      {geometry && object.material && (
+        <mesh
+          geometry={geometry}
+          castShadow
+          receiveShadow
+          onClick={(event) => {
+            event.stopPropagation()
+            engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            engine.execute('focus_camera', { id: object.id }, { source: 'human' })
+          }}
+          onPointerOver={(event) => {
+            event.stopPropagation()
+            setHovered(true)
+            document.body.style.cursor = 'pointer'
+          }}
+          onPointerOut={() => {
+            setHovered(false)
+            document.body.style.cursor = ''
+          }}
+        >
+          <meshStandardMaterial
+            color={object.material.color}
+            roughness={object.material.roughness}
+            metalness={object.material.metalness}
+            opacity={object.material.opacity}
+            transparent={object.material.opacity < 0.999}
+            wireframe={object.material.wireframe}
+            emissive={object.material.emissive}
+            emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
+            depthWrite={object.material.opacity > 0.95}
+          />
+        </mesh>
+      )}
+      {children}
+    </group>
+  )
+}
+
+function Gizmo() {
+  const snap = useEngine()
+  const primary = snap.scene.selection[snap.scene.selection.length - 1]
+  const object = primary ? snap.scene.objects[primary] : undefined
+  const [target, setTarget] = useState<THREE.Object3D | null>(null)
+  const dragStart = useRef<Transform | null>(null)
+
+  useLayoutEffect(() => {
+    const node = primary ? getNode(primary) ?? null : null
+    setTarget((current) => (current === node ? current : node))
+  }, [primary, snap.revision])
+
+  if (!target || !object || !primary || object.locked || !object.visible) return null
+  const snapOn = snap.view.gridSnap
+  return (
+    <TransformControls
+      object={target}
+      mode={snap.view.transformMode}
+      space={snap.view.space}
+      size={0.85}
+      translationSnap={snapOn ? snap.view.snapTranslation : null}
+      rotationSnap={snapOn ? THREE.MathUtils.degToRad(snap.view.snapRotation) : null}
+      scaleSnap={snapOn ? snap.view.snapScale : null}
+      onMouseDown={() => {
+        skipSelectionClear.current = true
+        setDragging(primary, true)
+        dragStart.current = readTransform(target)
+      }}
+      onMouseUp={() => {
+        const next = readTransform(target)
+        const start = dragStart.current
+        setDragging(primary, false)
+        window.setTimeout(() => {
+          skipSelectionClear.current = false
+        }, 0)
+        if (start && !sameTransform(start, next)) {
+          engine.execute('set_transform', { id: primary, position: next.position, rotation: next.rotation, scale: next.scale }, { source: 'human' })
+        }
+      }}
+    />
+  )
+}
+
+function SelectionBounds({ ids }: { ids: string[] }) {
+  return ids.map((id) => <BoundsHelper key={id} id={id} />)
+}
+
+function BoundsHelper({ id }: { id: string }) {
+  const helper = useMemo(() => {
+    const box = new THREE.BoxHelper(new THREE.Object3D(), 0x8ee0c6)
+    const material = box.material
+    if (!Array.isArray(material)) {
+      material.depthTest = false
+      material.transparent = true
+      material.opacity = 0.95
+    }
+    box.raycast = () => {}
+    box.renderOrder = 5
+    return box
+  }, [])
+  useFrame(() => {
+    const node = getNode(id)
+    if (node) helper.setFromObject(node)
+  })
+  return <primitive object={helper} />
+}
+
+function OriginAxes() {
+  const axes = useMemo(() => {
+    const helper = new THREE.AxesHelper(1.1)
+    helper.raycast = () => {}
+    return helper
+  }, [])
+  return <primitive object={axes} />
+}
+
+function CameraRig() {
+  const snap = useEngine()
+  const camera = useThree((state) => state.camera)
+  const controls = useThree((state) => state.controls) as { target: THREE.Vector3; update: () => void } | null
+  const anim = useRef<{
+    fromPos: THREE.Vector3
+    toPos: THREE.Vector3
+    fromTarget: THREE.Vector3
+    toTarget: THREE.Vector3
+    t: number
+  } | null>(null)
+  const seen = useRef(0)
+
+  useEffect(() => {
+    const request = snap.view.cameraRequest
+    if (!request || request.nonce === seen.current || !controls) return
+    seen.current = request.nonce
+    const fromPos = camera.position.clone()
+    const fromTarget = controls.target.clone()
+    let toPos = fromPos.clone()
+    let toTarget = fromTarget.clone()
+    if (request.kind === 'preset') {
+      const presets = {
+        perspective: { position: [5.4, 3.15, 6.7], target: [0, 1.15, 0] },
+        top: { position: [0, 11, 0.01], target: [0, 0, 0] },
+        front: { position: [0, 1.55, 8.4], target: [0, 1.15, 0] },
+        right: { position: [8.4, 1.55, 0], target: [0, 1.15, 0] },
+      } as const
+      const preset = presets[request.preset]
+      toPos = new THREE.Vector3(...preset.position)
+      toTarget = new THREE.Vector3(...preset.target)
+    } else {
+      const box = new THREE.Box3()
+      let hit = false
+      for (const id of request.ids) {
+        const node = getNode(id)
+        if (!node) continue
+        box.expandByObject(node)
+        hit = true
+      }
+      if (!hit) box.setFromCenterAndSize(new THREE.Vector3(0, 1, 0), new THREE.Vector3(2, 2, 2))
+      const center = box.getCenter(new THREE.Vector3())
+      const sphere = box.getBoundingSphere(new THREE.Sphere())
+      const fov = (camera as THREE.PerspectiveCamera).fov * Math.PI / 180
+      const distance = Math.max((sphere.radius / Math.sin(fov / 2)) * 1.05, 1.4)
+      const direction = camera.position.clone().sub(controls.target)
+      if (direction.lengthSq() < 1e-6) direction.set(1, 0.45, 1)
+      direction.normalize().multiplyScalar(distance)
+      toTarget = center
+      toPos = center.clone().add(direction)
+    }
+    anim.current = { fromPos, toPos, fromTarget, toTarget, t: 0 }
+  }, [camera, controls, snap.view.cameraNonce, snap.view.cameraRequest])
+
+  useFrame((_, delta) => {
+    const current = anim.current
+    if (!current || !controls) return
+    current.t = Math.min(1, current.t + delta * 2.2)
+    const k = current.t * current.t * (3 - 2 * current.t)
+    camera.position.lerpVectors(current.fromPos, current.toPos, k)
+    controls.target.lerpVectors(current.fromTarget, current.toTarget, k)
+    controls.update()
+    if (current.t >= 1) anim.current = null
+  })
+  return null
+}
+
+function readTransform(object: THREE.Object3D): Transform {
+  const round = (value: number, places = 4) => {
+    const factor = 10 ** places
+    return Math.round(value * factor) / factor
+  }
+  return {
+    position: { x: round(object.position.x), y: round(object.position.y), z: round(object.position.z) },
+    rotation: {
+      x: round(THREE.MathUtils.radToDeg(object.rotation.x), 3),
+      y: round(THREE.MathUtils.radToDeg(object.rotation.y), 3),
+      z: round(THREE.MathUtils.radToDeg(object.rotation.z), 3),
+    },
+    scale: { x: round(object.scale.x), y: round(object.scale.y), z: round(object.scale.z) },
+  }
+}
+
+function sameTransform(a: Transform, b: Transform) {
+  const close = (left: number, right: number) => Math.abs(left - right) < 0.001
+  return (['position', 'rotation', 'scale'] as const).every((key) =>
+    close(a[key].x, b[key].x) && close(a[key].y, b[key].y) && close(a[key].z, b[key].z),
+  )
+}

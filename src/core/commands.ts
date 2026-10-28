@@ -1,0 +1,855 @@
+import * as THREE from 'three'
+import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
+import { fail } from './errors.ts'
+import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, localBounds, PRIMITIVE_TYPES } from './geometry.ts'
+import { isAncestor, subtreeIds, topmost } from './graph.ts'
+import { claimId, isValidId, prettyName, resolveObject, slug, takeAutoId } from './ids.ts'
+import { patchMaterial, PRESET_NAMES, resolveMaterial } from './materials.ts'
+import { presetCommands } from './presets.ts'
+import {
+  asRecord,
+  mergeVec,
+  readBoolean,
+  readOptionalBoolean,
+  readOptionalNumber,
+  readOptionalString,
+  readPartialVec,
+  readString,
+  readStringList,
+} from './read.ts'
+import { mergeScene, sceneFromUnknown, sceneToJson, toSceneFile } from './sceneFile.ts'
+import { summarize } from './summary.ts'
+import {
+  liftToGround,
+  placeOnGround,
+  rotateWorld,
+  setLocalFromWorldMatrix,
+  setWorldPosition,
+  spawnSlot,
+  stackOn,
+  translateLocal,
+  translateWorld,
+  worldMatrix,
+  worldPosition,
+} from './spatial.ts'
+import {
+  createInitialAppState,
+  identityTransform,
+  type AppState,
+  type JsonSchema,
+  type PrimitiveType,
+  type SceneObject,
+  type SceneState,
+  type ToolDefinition,
+  type TransformMode,
+  type Vec3,
+} from './types.ts'
+
+export type HandlerResult = {
+  data?: unknown
+  label?: string
+  silent?: boolean
+}
+
+export type CommandDef = {
+  name: string
+  description: string
+  undoable: boolean
+  inputSchema: JsonSchema
+  run: (state: AppState, args: Record<string, unknown>) => HandlerResult
+}
+
+const vec3: JsonSchema = {
+  type: 'object',
+  description: 'Vector of finite numbers.',
+  properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
+}
+
+const idSchema: JsonSchema = {
+  type: 'string',
+  description: 'Object id, or a unique object name. "selection" means the primary selected object.',
+}
+
+function assertEditable(obj: SceneObject, action: string) {
+  if (obj.locked) fail(`${obj.name} is locked. Unlock it before you ${action}.`)
+}
+
+function assertScale(scale: Vec3) {
+  for (const [axis, value] of Object.entries(scale)) {
+    if (value < 0.001 || value > 1000) fail(`Scale ${axis} must stay between 0.001 and 1000.`)
+  }
+}
+
+function chooseId(scene: SceneState, requested: unknown, name: unknown, prefix: string): string {
+  const reserved = new Set(Object.keys(scene.objects))
+  if (typeof requested === 'string' && requested.trim()) return claimId(reserved, requested)
+  if (typeof name === 'string') {
+    const fromName = slug(name)
+    if (isValidId(fromName) && !reserved.has(fromName)) return claimId(reserved, fromName)
+  }
+  return takeAutoId(reserved, prefix)
+}
+
+function targetIds(scene: SceneState, args: Record<string, unknown>): string[] {
+  if (typeof args.id === 'string') return [resolveObject(scene, args.id).id]
+  if (Array.isArray(args.ids)) return readStringList(args.ids, 'ids').map((token) => resolveObject(scene, token).id)
+  if (scene.selection.length === 0) fail('Nothing is selected.')
+  return [...scene.selection]
+}
+
+function meshTargets(scene: SceneState, ids: string[]): string[] {
+  const meshes: string[] = []
+  for (const id of ids) {
+    const obj = scene.objects[id]
+    if (!obj) continue
+    if (obj.kind === 'mesh') meshes.push(id)
+    else {
+      for (const desc of subtreeIds(scene, [id])) {
+        if (scene.objects[desc]?.kind === 'mesh') meshes.push(desc)
+      }
+    }
+  }
+  return [...new Set(meshes)]
+}
+
+function stamp(scene: SceneState): number {
+  const index = scene.nextIndex
+  scene.nextIndex += 1
+  return index
+}
+
+function createPrimitive(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const type = args.type
+  if (typeof type !== 'string' || !PRIMITIVE_TYPES.includes(type as PrimitiveType)) {
+    fail(`Unknown primitive "${String(args.type)}". Use ${PRIMITIVE_TYPES.join(', ')}.`)
+  }
+  const primitive = type as PrimitiveType
+  const id = chooseId(state.scene, args.id, args.name, primitive === 'box' ? 'cube' : primitive)
+  const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : prettyName(id)
+  if (name.length > 80) fail('Name must be 80 characters or fewer.')
+  const parentId = args.parentId == null ? null : resolveObject(state.scene, readString(args.parentId, 'parentId')).id
+  if (parentId && state.scene.objects[parentId].locked) fail(`${state.scene.objects[parentId].name} is locked.`)
+  const geometry = applyGeometryPatch(defaultGeometry(primitive), asRecord(args.geometry ?? {}, 'geometry'))
+  const material = resolveMaterial(asRecord(args.material ?? {}, 'material'))
+  const transformInput = asRecord(args.transform ?? {}, 'transform')
+  const rotation = mergeVec(
+    primitive === 'plane' ? { x: -90, y: 0, z: 0 } : { x: 0, y: 0, z: 0 },
+    transformInput.rotation ? readPartialVec(transformInput.rotation, 'rotation') : undefined,
+  )
+  const scale = mergeVec({ x: 1, y: 1, z: 1 }, transformInput.scale ? readPartialVec(transformInput.scale, 'scale') : undefined)
+  assertScale(scale)
+  let position: Vec3
+  if (transformInput.position) {
+    position = mergeVec({ x: 0, y: 0, z: 0 }, readPartialVec(transformInput.position, 'position'))
+  } else {
+    const bounds = localBounds(geometry)
+    const span = Math.max(
+      (bounds.max.x - bounds.min.x) * Math.abs(scale.x),
+      (bounds.max.y - bounds.min.y) * Math.abs(scale.y),
+      (bounds.max.z - bounds.min.z) * Math.abs(scale.z),
+      0.8,
+    )
+    const slot = spawnSlot(state.scene, span)
+    position = { x: slot.x, y: liftToGround(geometry, rotation, scale), z: slot.z }
+  }
+  const object: SceneObject = {
+    id,
+    name,
+    kind: 'mesh',
+    primitive,
+    parentId,
+    visible: true,
+    locked: false,
+    transform: { position, rotation, scale },
+    geometry,
+    material,
+    createdIndex: stamp(state.scene),
+  }
+  state.scene.objects[id] = object
+  if (readOptionalBoolean(args.placeOnGround, 'placeOnGround')) placeOnGround(state.scene, id)
+  state.scene.selection = [id]
+  return { data: { id, name, primitive }, label: `Create ${name}` }
+}
+
+function duplicateObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const roots = topmost(state.scene, ids)
+  if (roots.length === 0) fail('Nothing to duplicate.')
+  const offset = mergeVec({ x: 0.4, y: 0, z: 0.4 }, args.offset ? readPartialVec(args.offset, 'offset') : undefined)
+  const ordered = subtreeIds(state.scene, roots)
+  const reserved = new Set(Object.keys(state.scene.objects))
+  const mapping = new Map<string, string>()
+  for (const oldId of ordered) {
+    let copyId = `${oldId}_copy`
+    let n = 2
+    while (reserved.has(copyId)) {
+      copyId = `${oldId}_copy_${n}`
+      n += 1
+    }
+    reserved.add(copyId)
+    mapping.set(oldId, copyId)
+  }
+  const rootSet = new Set(roots)
+  for (const oldId of ordered) {
+    const source = state.scene.objects[oldId]
+    const copy = structuredClone(source)
+    copy.id = mapping.get(oldId) ?? oldId
+    copy.name = `${source.name} copy`
+    copy.locked = false
+    copy.createdIndex = stamp(state.scene)
+    copy.parentId = source.parentId && mapping.has(source.parentId) ? mapping.get(source.parentId) ?? null : source.parentId
+    if (rootSet.has(oldId)) {
+      copy.transform.position = {
+        x: copy.transform.position.x + offset.x,
+        y: copy.transform.position.y + offset.y,
+        z: copy.transform.position.z + offset.z,
+      }
+    }
+    state.scene.objects[copy.id] = copy
+  }
+  const newIds = roots.map((id) => mapping.get(id) ?? id)
+  state.scene.selection = newIds
+  return { data: { id: newIds[0], ids: newIds }, label: newIds.length === 1 ? `Duplicate ${state.scene.objects[newIds[0]].name}` : `Duplicate ${newIds.length} objects` }
+}
+
+function deleteObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const roots = topmost(state.scene, ids)
+  const all = subtreeIds(state.scene, roots)
+  for (const id of all) assertEditable(state.scene.objects[id], 'delete it')
+  const names = roots.map((id) => state.scene.objects[id].name)
+  for (const id of all) delete state.scene.objects[id]
+  state.scene.selection = state.scene.selection.filter((id) => state.scene.objects[id])
+  return { data: { ids: all }, label: names.length === 1 ? `Delete ${names[0]}` : `Delete ${all.length} objects` }
+}
+
+function selectObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  if (args.mode === 'clear' || args.target === 'none') {
+    if (state.scene.selection.length === 0) return { silent: true }
+    state.scene.selection = []
+    return { label: 'Clear selection', data: { ids: [] } }
+  }
+  if (args.target === 'all') {
+    state.scene.selection = Object.values(state.scene.objects)
+      .sort((a, b) => a.createdIndex - b.createdIndex)
+      .map((obj) => obj.id)
+    return { label: 'Select all', data: { ids: state.scene.selection } }
+  }
+  const tokens = typeof args.id === 'string'
+    ? [args.id]
+    : Array.isArray(args.ids)
+      ? readStringList(args.ids, 'ids')
+      : null
+  if (!tokens) fail('Provide id, ids, or target "all" / "none".')
+  const ids = tokens.map((token) => resolveObject(state.scene, token).id)
+  const mode = typeof args.mode === 'string' ? args.mode : 'replace'
+  if (mode === 'replace') {
+    if (JSON.stringify(state.scene.selection) === JSON.stringify(ids)) return { silent: true, data: { ids } }
+    state.scene.selection = ids
+  } else if (mode === 'add') {
+    state.scene.selection = [...state.scene.selection, ...ids.filter((id) => !state.scene.selection.includes(id))]
+  } else if (mode === 'remove') {
+    state.scene.selection = state.scene.selection.filter((id) => !ids.includes(id))
+  } else if (mode === 'toggle') {
+    const next = new Set(state.scene.selection)
+    for (const id of ids) {
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+    }
+    state.scene.selection = [...next]
+  } else fail('Selection mode must be replace, add, remove, toggle, or clear.')
+  return { label: 'Select', data: { ids: [...state.scene.selection] } }
+}
+
+function setTransform(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = resolveObject(state.scene, readString(args.id, 'id'))
+  assertEditable(obj, 'transform it')
+  const position = args.position == null ? undefined : readPartialVec(args.position, 'position')
+  const rotation = args.rotation == null ? undefined : readPartialVec(args.rotation, 'rotation')
+  const scale = args.scale == null ? undefined : readPartialVec(args.scale, 'scale')
+  if (!position && !rotation && !scale) fail('Provide position, rotation, or scale. Rotation is in degrees.')
+  if (args.space === 'world' && position) {
+    setWorldPosition(state.scene, obj.id, mergeVec(worldPosition(state.scene, obj.id), position))
+  } else if (position) {
+    obj.transform.position = mergeVec(obj.transform.position, position)
+  }
+  if (rotation) obj.transform.rotation = mergeVec(obj.transform.rotation, rotation)
+  if (scale) {
+    const next = mergeVec(obj.transform.scale, scale)
+    assertScale(next)
+    obj.transform.scale = next
+  }
+  return { data: { id: obj.id, transform: obj.transform }, label: `Transform ${obj.name}` }
+}
+
+function translateObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const delta = deltaFrom(args)
+  const space = args.space === 'local' ? 'local' : 'world'
+  for (const id of topmost(state.scene, ids)) {
+    const obj = state.scene.objects[id]
+    assertEditable(obj, 'move it')
+    if (space === 'local') translateLocal(state.scene, id, delta)
+    else translateWorld(state.scene, id, delta)
+  }
+  return { data: { ids, delta, space }, label: 'Move' }
+}
+
+function rotateObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const delta = deltaFrom(args)
+  const space = args.space === 'world' ? 'world' : 'local'
+  for (const id of topmost(state.scene, ids)) {
+    const obj = state.scene.objects[id]
+    assertEditable(obj, 'rotate it')
+    if (space === 'world') rotateWorld(state.scene, id, delta)
+    else obj.transform.rotation = mergeVec(obj.transform.rotation, {
+      x: obj.transform.rotation.x + delta.x,
+      y: obj.transform.rotation.y + delta.y,
+      z: obj.transform.rotation.z + delta.z,
+    })
+  }
+  return { data: { ids, delta, space }, label: 'Rotate' }
+}
+
+function scaleObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const absolute = args.absolute === true
+  const factor = readOptionalNumber(args.factor, 'factor')
+  const partial = {
+    x: readOptionalNumber(args.x, 'x'),
+    y: readOptionalNumber(args.y, 'y'),
+    z: readOptionalNumber(args.z, 'z'),
+  }
+  if (factor == null && partial.x == null && partial.y == null && partial.z == null) {
+    fail('Provide factor or x, y, z scale values.')
+  }
+  for (const id of ids) {
+    const obj = state.scene.objects[id]
+    if (obj.kind !== 'mesh' && obj.kind !== 'group') continue
+    assertEditable(obj, 'scale it')
+    const next = { ...obj.transform.scale }
+    for (const axis of ['x', 'y', 'z'] as const) {
+      if (absolute) {
+        if (partial[axis] != null) next[axis] = partial[axis] as number
+        else if (factor != null) next[axis] = factor
+      } else {
+        next[axis] *= (factor ?? 1) * (partial[axis] ?? 1)
+      }
+    }
+    assertScale(next)
+    obj.transform.scale = next
+  }
+  return { data: { ids }, label: 'Scale' }
+}
+
+function deltaFrom(args: Record<string, unknown>): Vec3 {
+  const offset = args.offset ? readPartialVec(args.offset, 'offset') : {}
+  return {
+    x: readOptionalNumber(args.x, 'x') ?? offset.x ?? 0,
+    y: readOptionalNumber(args.y, 'y') ?? offset.y ?? 0,
+    z: readOptionalNumber(args.z, 'z') ?? offset.z ?? 0,
+  }
+}
+
+function setGeometry(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = meshTargets(state.scene, targetIds(state.scene, args))
+  if (ids.length === 0) fail('Select a mesh to edit its dimensions.')
+  const patch = { ...args }
+  delete patch.id
+  delete patch.ids
+  delete patch.target
+  for (const id of ids) {
+    const obj = state.scene.objects[id]
+    assertEditable(obj, 'edit its geometry')
+    if (!obj.geometry) fail(`${obj.name} has no geometry.`)
+    obj.geometry = applyGeometryPatch(obj.geometry, patch)
+  }
+  return { data: { ids }, label: 'Edit geometry' }
+}
+
+function setMaterial(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = meshTargets(state.scene, targetIds(state.scene, args)).filter((id) => {
+    const obj = state.scene.objects[id]
+    return obj && !obj.locked
+  })
+  if (ids.length === 0) fail('No editable mesh to paint. Unlock a mesh or select one.')
+  const patch = { ...args }
+  delete patch.id
+  delete patch.ids
+  delete patch.target
+  for (const id of ids) {
+    const obj = state.scene.objects[id]
+    if (!obj.material) continue
+    obj.material = patchMaterial(obj.material, patch)
+  }
+  const label = typeof args.preset === 'string' ? `Paint ${args.preset}` : 'Edit material'
+  return { data: { ids }, label }
+}
+
+function groupObjects(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const rawIds = Array.isArray(args.ids) ? readStringList(args.ids, 'ids') : []
+  const ids = rawIds.map((token) => resolveObject(state.scene, token).id)
+  if (new Set(ids).size !== ids.length) fail('The same object is listed twice.')
+  const requestedName = readOptionalString(args.name, 'name')
+  if (ids.length === 0 && !requestedName && typeof args.id !== 'string') {
+    fail('Provide ids to group, or a name for a new empty group.')
+  }
+  for (const id of ids) {
+    for (const other of ids) {
+      if (id !== other && isAncestor(state.scene, id, other)) fail('Cannot group an object together with its ancestor.')
+    }
+    assertEditable(state.scene.objects[id], 'group it')
+  }
+  const id = chooseId(state.scene, args.id, requestedName, 'group')
+  const name = requestedName ?? prettyName(id)
+  const group: SceneObject = {
+    id,
+    name,
+    kind: 'group',
+    parentId: null,
+    visible: true,
+    locked: false,
+    transform: identityTransform(),
+    createdIndex: stamp(state.scene),
+  }
+  if (ids.length === 0) {
+    const position = args.position ? readPartialVec(args.position, 'position') : undefined
+    group.transform.position = mergeVec(group.transform.position, position)
+    state.scene.objects[id] = group
+    state.scene.selection = [id]
+    return { data: { id, childIds: [] }, label: `Create group ${name}` }
+  }
+  const sharedParent = ids.every((objectId) => state.scene.objects[objectId].parentId === state.scene.objects[ids[0]].parentId)
+    ? state.scene.objects[ids[0]].parentId
+    : null
+  const worlds = new Map(ids.map((objectId) => [objectId, worldMatrix(state.scene, objectId).clone()]))
+  const centroid = ids.reduce((sum, objectId) => {
+    const position = worldPosition(state.scene, objectId)
+    return { x: sum.x + position.x, y: sum.y + position.y, z: sum.z + position.z }
+  }, { x: 0, y: 0, z: 0 })
+  centroid.x /= ids.length
+  centroid.y /= ids.length
+  centroid.z /= ids.length
+  group.parentId = sharedParent
+  state.scene.objects[id] = group
+  setLocalFromWorldMatrix(state.scene, id, new THREE.Matrix4().makeTranslation(centroid.x, centroid.y, centroid.z))
+  for (const objectId of ids) {
+    state.scene.objects[objectId].parentId = id
+    const world = worlds.get(objectId)
+    if (world) setLocalFromWorldMatrix(state.scene, objectId, world)
+  }
+  state.scene.selection = [id]
+  return { data: { id, childIds: ids }, label: `Group ${name}` }
+}
+
+function renameObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = resolveObject(state.scene, readString(args.id, 'id'))
+  const name = readString(args.name, 'name')
+  if (name.length > 80) fail('Name must be 80 characters or fewer.')
+  obj.name = name
+  return { data: { id: obj.id, name }, label: `Rename ${name}` }
+}
+
+function clearScene(state: AppState): HandlerResult {
+  state.scene.objects = {}
+  state.scene.selection = []
+  state.scene.nextIndex = 1
+  return { label: 'Clear scene', data: { objectCount: 0 } }
+}
+
+function setParent(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = resolveObject(state.scene, readString(args.id, 'id'))
+  assertEditable(obj, 'reparent it')
+  const parentToken = args.parentId
+  const parentId = parentToken == null || parentToken === '' ? null : resolveObject(state.scene, readString(parentToken, 'parentId')).id
+  if (parentId === obj.id) fail('An object cannot be its own parent.')
+  if (parentId && isAncestor(state.scene, obj.id, parentId)) fail('That parent is a descendant of this object.')
+  if (parentId && state.scene.objects[parentId].locked) fail(`${state.scene.objects[parentId].name} is locked.`)
+  if (obj.parentId === parentId) return { silent: true, data: { id: obj.id, parentId } }
+  const world = worldMatrix(state.scene, obj.id).clone()
+  obj.parentId = parentId
+  setLocalFromWorldMatrix(state.scene, obj.id, world)
+  return { data: { id: obj.id, parentId }, label: parentId ? `Parent ${obj.name}` : `Unparent ${obj.name}` }
+}
+
+function setFlag(state: AppState, args: Record<string, unknown>, key: 'visible' | 'locked', label: string): HandlerResult {
+  const ids = targetIds(state.scene, args)
+  const value = readBoolean(args[key], key)
+  for (const id of ids) state.scene.objects[id][key] = value
+  return { data: { ids, [key]: value }, label }
+}
+
+function focusCamera(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const presets = ['perspective', 'top', 'front', 'right']
+  state.view.cameraNonce += 1
+  if (typeof args.preset === 'string') {
+    if (!presets.includes(args.preset)) fail(`Unknown camera preset "${args.preset}".`)
+    state.view.cameraRequest = { nonce: state.view.cameraNonce, kind: 'preset', preset: args.preset as 'perspective' }
+    return { label: `Camera ${args.preset}`, data: { preset: args.preset } }
+  }
+  let ids: string[] = []
+  if (typeof args.id === 'string') ids = [resolveObject(state.scene, args.id).id]
+  else if (Array.isArray(args.ids)) ids = readStringList(args.ids, 'ids').map((token) => resolveObject(state.scene, token).id)
+  else if (args.target === 'all' || state.scene.selection.length === 0) ids = Object.keys(state.scene.objects)
+  else ids = [...state.scene.selection]
+  state.view.cameraRequest = { nonce: state.view.cameraNonce, kind: 'focus', ids }
+  return { label: 'Frame camera', data: { ids } }
+}
+
+function placeGroundCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = topmost(state.scene, targetIds(state.scene, args))
+  for (const id of ids) {
+    assertEditable(state.scene.objects[id], 'place it on the ground')
+    placeOnGround(state.scene, id)
+  }
+  return { data: { ids }, label: 'Place on ground' }
+}
+
+function stackCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = resolveObject(state.scene, readString(args.id, 'id'))
+  const target = resolveObject(state.scene, readString(args.targetId ?? args.target, 'targetId'))
+  if (obj.id === target.id) fail('Choose a different object to stack onto.')
+  if (isAncestor(state.scene, obj.id, target.id)) fail('Cannot stack an object onto its own descendant.')
+  assertEditable(obj, 'stack it')
+  const align = args.alignCenters !== false
+  const gap = readOptionalNumber(args.gap, 'gap') ?? 0
+  stackOn(state.scene, obj.id, target.id, align, gap)
+  return { data: { id: obj.id, targetId: target.id }, label: `Stack ${obj.name} on ${target.name}` }
+}
+
+function loadPreset(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const name = readString(args.name, 'name').toLowerCase()
+  let preset: { label: string; commands: { name: string; args?: Record<string, unknown> }[] }
+  try {
+    preset = presetCommands(name)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Unknown preset.')
+  }
+  const temp = createInitialAppState()
+  for (const command of preset.commands) {
+    const def = COMMAND_MAP[command.name]
+    if (!def) fail(`Preset called unknown command "${command.name}".`)
+    def.run(temp, command.args ?? {})
+  }
+  state.scene = temp.scene
+  return {
+    data: { name, objectCount: Object.keys(temp.scene.objects).length, selectedIds: temp.scene.selection },
+    label: `Load ${preset.label}`,
+  }
+}
+
+function modeCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const mode = args.mode
+  if (mode !== 'translate' && mode !== 'rotate' && mode !== 'scale') fail('Mode must be translate, rotate, or scale.')
+  if (state.view.transformMode === mode) return { silent: true, data: { mode } }
+  state.view.transformMode = mode as TransformMode
+  return { label: `Mode ${mode}`, data: { mode } }
+}
+
+export const COMMANDS: CommandDef[] = [
+  {
+    name: 'create_primitive',
+    undoable: true,
+    description: 'Create a parametric mesh. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. Omit transform.position to sit the object on the ground in the next free slot. Rotation is degrees, Y is up, units are meters. Planes lie on the ground (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
+    inputSchema: {
+      type: 'object',
+      required: ['type'],
+      properties: {
+        type: { type: 'string', enum: PRIMITIVE_TYPES },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        parentId: { type: 'string' },
+        transform: { type: 'object', properties: { position: vec3, rotation: { ...vec3, description: 'Degrees, XYZ euler.' }, scale: vec3 } },
+        geometry: { type: 'object', description: `Partial dimensions. Fields depend on type: ${Object.entries(GEOMETRY_FIELDS).map(([type, fields]) => `${type}: ${fields.map((field) => field.key).join(', ')}`).join('; ')}.` },
+        material: { type: 'object', properties: { preset: { type: 'string', enum: PRESET_NAMES }, color: { type: 'string' }, roughness: { type: 'number' }, metalness: { type: 'number' }, opacity: { type: 'number' }, wireframe: { type: 'boolean' }, emissive: { type: 'string' }, emissiveIntensity: { type: 'number' } } },
+        placeOnGround: { type: 'boolean' },
+      },
+    },
+    run: createPrimitive,
+  },
+  {
+    name: 'duplicate_object',
+    undoable: true,
+    description: 'Duplicate an object and its descendants. Defaults to the selection. Copies are offset by 0.4 m on X and Z and become the selection. The first new id is returned as data.id.',
+    inputSchema: { type: 'object', properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, offset: vec3 } },
+    run: duplicateObject,
+  },
+  {
+    name: 'delete_object',
+    undoable: true,
+    description: 'Delete objects and their descendants. Defaults to the selection. Locked objects are refused.',
+    inputSchema: { type: 'object', properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } } } },
+    run: deleteObject,
+  },
+  {
+    name: 'select_object',
+    undoable: false,
+    description: 'Change the selection. mode is replace (default), add, remove, toggle, or clear. target "all" or "none" selects everything or nothing. Selection is not undoable.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        ids: { type: 'array', items: { type: 'string' } },
+        mode: { type: 'string', enum: ['replace', 'add', 'remove', 'toggle', 'clear'] },
+        target: { type: 'string', enum: ['all', 'none'] },
+      },
+    },
+    run: selectObject,
+  },
+  {
+    name: 'set_transform',
+    undoable: true,
+    description: 'Set absolute local position (meters), rotation (degrees), and/or scale. Pass space "world" to interpret position as a world-space coordinate. This is what the gizmo commits.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: idSchema, position: vec3, rotation: vec3, scale: vec3, space: { type: 'string', enum: ['local', 'world'] } },
+    },
+    run: setTransform,
+  },
+  {
+    name: 'translate_object',
+    undoable: true,
+    description: 'Move by a delta in meters. space "world" (default) moves along world axes. space "local" moves along the object\'s axes. x, y, z default to 0. Defaults to the selection.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, offset: vec3, space: { type: 'string', enum: ['world', 'local'] } },
+    },
+    run: translateObject,
+  },
+  {
+    name: 'rotate_object',
+    undoable: true,
+    description: 'Rotate by a delta in degrees. Default space is local (added to the euler angles). space "world" rotates around world axes. Defaults to the selection.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, space: { type: 'string', enum: ['local', 'world'] } },
+    },
+    run: rotateObject,
+  },
+  {
+    name: 'scale_object',
+    undoable: true,
+    description: 'Multiply scale by factor and/or per-axis x, y, z. Set absolute true to assign scale instead of multiplying. Scale must stay between 0.001 and 1000.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, factor: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, absolute: { type: 'boolean' } },
+    },
+    run: scaleObject,
+  },
+  {
+    name: 'set_geometry_params',
+    undoable: true,
+    description: 'Update parametric dimensions without replacing the object. The primitive type stays the same, so edits are non-destructive. Example: {"id":"cube_1","width":2,"height":0.4}.',
+    inputSchema: { type: 'object', properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } } }, additionalProperties: true },
+    run: setGeometry,
+  },
+  {
+    name: 'set_material',
+    undoable: true,
+    description: `Edit PBR material. preset replaces the look (${PRESET_NAMES.join(', ')}); explicit color, roughness, metalness, opacity, wireframe, emissive, and emissiveIntensity override the preset. Groups paint their mesh descendants. Defaults to the selection.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        ids: { type: 'array', items: { type: 'string' } },
+        preset: { type: 'string', enum: PRESET_NAMES },
+        color: { type: 'string' },
+        roughness: { type: 'number', minimum: 0, maximum: 1 },
+        metalness: { type: 'number', minimum: 0, maximum: 1 },
+        opacity: { type: 'number', minimum: 0, maximum: 1 },
+        wireframe: { type: 'boolean' },
+        emissive: { type: 'string' },
+        emissiveIntensity: { type: 'number' },
+      },
+    },
+    run: setMaterial,
+  },
+  {
+    name: 'group_objects',
+    undoable: true,
+    description: 'Parent objects under a new group without moving them in world space. Pass ids, plus optional id and name. An empty ids array with a name creates an empty group. The group is selected.',
+    inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, id: { type: 'string' }, name: { type: 'string' }, position: vec3 } },
+    run: groupObjects,
+  },
+  {
+    name: 'rename_object',
+    undoable: true,
+    description: 'Change the display name. The id stays stable so scripts can keep referring to it.',
+    inputSchema: { type: 'object', required: ['id', 'name'], properties: { id: idSchema, name: { type: 'string' } } },
+    run: renameObject,
+  },
+  {
+    name: 'clear_scene',
+    undoable: true,
+    description: 'Remove every object and clear the selection. Undo restores the previous scene.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => clearScene(state),
+  },
+  {
+    name: 'export_scene_json',
+    undoable: false,
+    description: 'Return the semantic scene file (format tandem.scene, version 1) as JSON. This is the round-trip format for import_scene_json. It contains hierarchy, transforms, geometry parameters, and materials — not raw vertex buffers.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: { filename: 'tandem.scene.json', mime: 'application/json', text: sceneToJson(state.scene), scene: toSceneFile(state.scene) }, label: 'Export JSON' }),
+  },
+  {
+    name: 'import_scene_json',
+    undoable: true,
+    description: 'Load a tandem.scene JSON document. mode "replace" (default) swaps the scene. mode "merge" adds objects and renames ids that collide.',
+    inputSchema: { type: 'object', required: ['json'], properties: { json: { description: 'A JSON string or scene object.' }, mode: { type: 'string', enum: ['replace', 'merge'] } } },
+    run: (state, args) => {
+      const incoming = sceneFromUnknown(args.json)
+      const mode = args.mode === 'merge' ? 'merge' : 'replace'
+      if (mode === 'merge') mergeScene(state.scene, incoming)
+      else state.scene = incoming
+      return { data: { mode, objectCount: Object.keys(state.scene.objects).length }, label: mode === 'merge' ? 'Merge scene' : 'Import scene' }
+    },
+  },
+  {
+    name: 'focus_camera',
+    undoable: false,
+    description: 'Frame the camera. Pass preset perspective, top, front, or right. Omit preset to frame id, ids, the selection, or the whole scene. +Z is the front the perspective camera looks toward.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: { type: 'string', enum: ['perspective', 'top', 'front', 'right'] },
+        id: idSchema,
+        ids: { type: 'array', items: { type: 'string' } },
+        target: { type: 'string', enum: ['selection', 'all'] },
+      },
+    },
+    run: focusCamera,
+  },
+  {
+    name: 'place_on_ground',
+    undoable: true,
+    description: 'Move objects along world Y so the bottom of their world bounds sits on y = 0. Defaults to the selection. Parents move as a whole so children keep their local arrangement.',
+    inputSchema: { type: 'object', properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } } } },
+    run: placeGroundCommand,
+  },
+  {
+    name: 'stack_on',
+    undoable: true,
+    description: 'Rest an object on top of a target using world bounds. Centers X and Z on the target unless alignCenters is false. gap is extra meters between them. Example: {"id":"sphere_1","targetId":"cube_1"}.',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'targetId'],
+      properties: { id: idSchema, targetId: idSchema, target: idSchema, alignCenters: { type: 'boolean' }, gap: { type: 'number' } },
+    },
+    run: stackCommand,
+  },
+  {
+    name: 'set_visibility',
+    undoable: true,
+    description: 'Show or hide objects. Hidden objects stay in the scene graph and summary.',
+    inputSchema: { type: 'object', required: ['visible'], properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, visible: { type: 'boolean' } } },
+    run: (state, args) => setFlag(state, args, 'visible', args.visible === false ? 'Hide' : 'Show'),
+  },
+  {
+    name: 'set_locked',
+    undoable: true,
+    description: 'Lock or unlock objects. Locked objects refuse transforms, deletion, geometry edits, and reparenting until unlocked.',
+    inputSchema: { type: 'object', required: ['locked'], properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } }, locked: { type: 'boolean' } } },
+    run: (state, args) => setFlag(state, args, 'locked', args.locked ? 'Lock' : 'Unlock'),
+  },
+  {
+    name: 'set_parent',
+    undoable: true,
+    description: 'Reparent an object. World position, rotation, and scale are preserved. Pass parentId null to move it to the scene root.',
+    inputSchema: { type: 'object', required: ['id'], properties: { id: idSchema, parentId: { description: 'Parent id, or null for the root.' } } },
+    run: setParent,
+  },
+  {
+    name: 'load_preset',
+    undoable: true,
+    description: 'Replace the scene with a starter preset: robot, cottage (alias house), or workshop (alias desk). One undo restores the previous scene.',
+    inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', enum: ['robot', 'cottage', 'house', 'workshop', 'desk'] } } },
+    run: loadPreset,
+  },
+  {
+    name: 'export_obj',
+    undoable: false,
+    description: 'Bake the scene to Wavefront OBJ text with world-space vertices. data.text is the file contents.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: { filename: 'tandem.obj', mime: 'text/plain', text: sceneToObj(state.scene) }, label: 'Export OBJ' }),
+  },
+  {
+    name: 'export_stl',
+    undoable: false,
+    description: 'Bake the scene to ASCII STL. data.text is the file contents.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: { filename: 'tandem.stl', mime: 'model/stl', text: sceneToStl(state.scene) }, label: 'Export STL' }),
+  },
+  {
+    name: 'export_gltf',
+    undoable: false,
+    description: 'Export a glTF 2.0 JSON document with an embedded buffer. Hierarchy and PBR materials are preserved. data.text is the file contents.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: { filename: 'tandem.gltf', mime: 'model/gltf+json', text: sceneToGltf(state.scene) }, label: 'Export glTF' }),
+  },
+  {
+    name: 'set_transform_mode',
+    undoable: false,
+    description: 'Set the viewport gizmo to translate, rotate, or scale. Equivalent to the W, E, and R keys.',
+    inputSchema: { type: 'object', required: ['mode'], properties: { mode: { type: 'string', enum: ['translate', 'rotate', 'scale'] } } },
+    run: modeCommand,
+  },
+  {
+    name: 'set_coordinate_space',
+    undoable: false,
+    description: 'Set gizmo orientation to world or local axes.',
+    inputSchema: { type: 'object', required: ['space'], properties: { space: { type: 'string', enum: ['world', 'local'] } } },
+    run: (state, args) => {
+      const space = args.space === 'local' ? 'local' : args.space === 'world' ? 'world' : null
+      if (!space) fail('Space must be world or local.')
+      if (state.view.space === space) return { silent: true, data: { space } }
+      state.view.space = space
+      return { label: `${space} space`, data: { space } }
+    },
+  },
+  {
+    name: 'set_grid_snap',
+    undoable: false,
+    description: 'Toggle grid snap for the gizmo. Optional translation (meters), rotation (degrees), and scale increments.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean' },
+        translation: { type: 'number' },
+        rotation: { type: 'number' },
+        scale: { type: 'number' },
+      },
+    },
+    run: (state, args) => {
+      if (args.enabled != null) state.view.gridSnap = readBoolean(args.enabled, 'enabled')
+      else state.view.gridSnap = !state.view.gridSnap
+      const translation = readOptionalNumber(args.translation, 'translation')
+      const rotation = readOptionalNumber(args.rotation, 'rotation')
+      const scale = readOptionalNumber(args.scale, 'scale')
+      if (translation != null) state.view.snapTranslation = Math.max(0.01, translation)
+      if (rotation != null) state.view.snapRotation = Math.max(1, rotation)
+      if (scale != null) state.view.snapScale = Math.max(0.01, scale)
+      return { label: state.view.gridSnap ? 'Snap on' : 'Snap off', data: { enabled: state.view.gridSnap } }
+    },
+  },
+  {
+    name: 'get_scene_summary',
+    undoable: false,
+    description: 'Return the semantic scene summary: objects, hierarchy, world transforms, bounds, materials, and spatial relationships such as what sits on what. Prefer this over parsing geometry.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: summarize(state.scene), label: 'Scene summary' }),
+  },
+]
+
+export const COMMAND_MAP: Record<string, CommandDef> = Object.fromEntries(COMMANDS.map((command) => [command.name, command]))
+
+export function toolDefinitions(): ToolDefinition[] {
+  return COMMANDS.map((command) => ({
+    name: command.name,
+    description: command.description,
+    undoable: command.undoable,
+    inputSchema: command.inputSchema,
+  }))
+}

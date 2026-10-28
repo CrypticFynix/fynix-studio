@@ -1,0 +1,279 @@
+import * as THREE from 'three'
+import { buildGeometry } from './geometry.ts'
+import { buildThreeTree, disposeThreeTree } from './sceneMesh.ts'
+import { eulerFromDegrees } from './spatial.ts'
+import type { MaterialProps, SceneObject, SceneState } from './types.ts'
+
+export function sceneToObj(scene: SceneState): string {
+  const root = buildThreeTree(scene)
+  root.updateMatrixWorld(true)
+  const lines = ['# Tandem 0.1', '# units: meters']
+  let offset = 0
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || !mesh.geometry) return
+    const geometry = mesh.geometry.clone()
+    geometry.applyMatrix4(mesh.matrixWorld)
+    const position = geometry.getAttribute('position')
+    const index = geometry.getIndex()
+    lines.push(`o ${safeName(mesh.name || 'mesh')}`)
+    for (let i = 0; i < position.count; i += 1) {
+      lines.push(`v ${fmt(position.getX(i))} ${fmt(position.getY(i))} ${fmt(position.getZ(i))}`)
+    }
+    const face = (a: number, b: number, c: number) => {
+      lines.push(`f ${a + 1 + offset} ${b + 1 + offset} ${c + 1 + offset}`)
+    }
+    if (index) {
+      for (let i = 0; i < index.count; i += 3) face(index.getX(i), index.getX(i + 1), index.getX(i + 2))
+    } else {
+      for (let i = 0; i < position.count; i += 3) face(i, i + 1, i + 2)
+    }
+    offset += position.count
+    geometry.dispose()
+  })
+  disposeThreeTree(root)
+  return `${lines.join('\n')}\n`
+}
+
+export function sceneToStl(scene: SceneState): string {
+  const root = buildThreeTree(scene)
+  root.updateMatrixWorld(true)
+  const lines = ['solid tandem']
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (!mesh.isMesh || !mesh.geometry) return
+    const geometry = mesh.geometry.clone()
+    geometry.applyMatrix4(mesh.matrixWorld)
+    const position = geometry.getAttribute('position')
+    const index = geometry.getIndex()
+    const count = index ? index.count : position.count
+    const at = (vertex: number) => new THREE.Vector3(position.getX(vertex), position.getY(vertex), position.getZ(vertex))
+    for (let i = 0; i < count; i += 3) {
+      const a = at(index ? index.getX(i) : i)
+      const b = at(index ? index.getX(i + 1) : i + 1)
+      const c = at(index ? index.getX(i + 2) : i + 2)
+      const normal = b.clone().sub(a).cross(c.clone().sub(a))
+      if (normal.lengthSq() < 1e-12) normal.set(0, 1, 0)
+      else normal.normalize()
+      lines.push(`  facet normal ${fmt(normal.x)} ${fmt(normal.y)} ${fmt(normal.z)}`)
+      lines.push('    outer loop')
+      lines.push(`      vertex ${fmt(a.x)} ${fmt(a.y)} ${fmt(a.z)}`)
+      lines.push(`      vertex ${fmt(b.x)} ${fmt(b.y)} ${fmt(b.z)}`)
+      lines.push(`      vertex ${fmt(c.x)} ${fmt(c.y)} ${fmt(c.z)}`)
+      lines.push('    endloop')
+      lines.push('  endfacet')
+    }
+    geometry.dispose()
+  })
+  lines.push('endsolid tandem')
+  disposeThreeTree(root)
+  return `${lines.join('\n')}\n`
+}
+
+export function sceneToGltf(scene: SceneState): string {
+  const objects = Object.values(scene.objects).sort((a, b) => a.createdIndex - b.createdIndex)
+  const nodeIndex = new Map<string, number>()
+  objects.forEach((obj, index) => nodeIndex.set(obj.id, index))
+  const bin: Uint8Array[] = []
+  const bufferViews: Record<string, unknown>[] = []
+  const accessors: Record<string, unknown>[] = []
+  const materials: Record<string, unknown>[] = []
+  const materialIndex = new Map<string, number>()
+  const meshes: Record<string, unknown>[] = []
+  const nodes: Record<string, unknown>[] = objects.map((obj) => nodeFor(obj))
+
+  for (const obj of objects) {
+    if (obj.kind !== 'mesh' || !obj.geometry || !obj.material) continue
+    const geometry = buildGeometry(obj.geometry)
+    geometry.computeVertexNormals()
+    const position = geometry.getAttribute('position')
+    const normal = geometry.getAttribute('normal')
+    const index = geometry.getIndex()
+    const positionAccessor = pushAccessor(bin, bufferViews, accessors, position.array, 'VEC3', 5126, true)
+    const normalAccessor = normal
+      ? pushAccessor(bin, bufferViews, accessors, normal.array, 'VEC3', 5126, false)
+      : null
+    const indexAccessor = index
+      ? pushAccessor(
+          bin,
+          bufferViews,
+          accessors,
+          index.array,
+          'SCALAR',
+          index.array instanceof Uint32Array ? 5125 : 5123,
+          false,
+        )
+      : null
+    const matIndex = materialFor(materialIndex, materials, obj.material, obj.primitive === 'plane')
+    const attributes: Record<string, number> = { POSITION: positionAccessor.index }
+    if (normalAccessor) attributes.NORMAL = normalAccessor.index
+    const primitive: Record<string, unknown> = { attributes, material: matIndex, mode: 4 }
+    if (indexAccessor) primitive.indices = indexAccessor.index
+    meshes.push({ name: obj.name, primitives: [primitive] })
+    const node = nodes[nodeIndex.get(obj.id) ?? 0]
+    node.mesh = meshes.length - 1
+    geometry.dispose()
+  }
+
+  for (const obj of objects) {
+    const kids = objects.filter((child) => child.parentId === obj.id).map((child) => nodeIndex.get(child.id) ?? 0)
+    if (kids.length) nodes[nodeIndex.get(obj.id) ?? 0].children = kids
+  }
+  const roots = objects.filter((obj) => obj.parentId == null).map((obj) => nodeIndex.get(obj.id) ?? 0)
+  const bytes = concat(bin)
+  const gltf = {
+    asset: { version: '2.0', generator: 'Tandem 0.1' },
+    scene: 0,
+    scenes: [{ name: 'Tandem', nodes: roots }],
+    nodes,
+    meshes,
+    materials,
+    accessors,
+    bufferViews,
+    buffers: [
+      {
+        uri: `data:application/octet-stream;base64,${bytesToBase64(bytes)}`,
+        byteLength: bytes.byteLength,
+      },
+    ],
+  }
+  return JSON.stringify(gltf)
+}
+
+function nodeFor(obj: SceneObject): Record<string, unknown> {
+  const node: Record<string, unknown> = { name: obj.name }
+  const { position, rotation, scale } = obj.transform
+  if (position.x || position.y || position.z) node.translation = [position.x, position.y, position.z]
+  const quaternion = new THREE.Quaternion().setFromEuler(eulerFromDegrees(rotation))
+  if (Math.abs(quaternion.x) > 1e-6 || Math.abs(quaternion.y) > 1e-6 || Math.abs(quaternion.z) > 1e-6) {
+    node.rotation = [quaternion.x, quaternion.y, quaternion.z, quaternion.w]
+  }
+  if (Math.abs(scale.x - 1) > 1e-6 || Math.abs(scale.y - 1) > 1e-6 || Math.abs(scale.z - 1) > 1e-6) {
+    node.scale = [scale.x, scale.y, scale.z]
+  }
+  return node
+}
+
+function materialFor(
+  cache: Map<string, number>,
+  materials: Record<string, unknown>[],
+  material: MaterialProps,
+  doubleSided: boolean,
+) {
+  const key = JSON.stringify({ ...material, doubleSided })
+  const existing = cache.get(key)
+  if (existing != null) return existing
+  const [red, green, blue] = hexToLinear(material.color)
+  const factor = [red, green, blue, material.opacity]
+  const pbr: Record<string, unknown> = {
+    name: material.color,
+    pbrMetallicRoughness: {
+      baseColorFactor: factor,
+      metallicFactor: material.metalness,
+      roughnessFactor: material.roughness,
+    },
+    doubleSided,
+  }
+  if (material.opacity < 0.999) {
+    pbr.alphaMode = 'BLEND'
+  }
+  if (material.emissiveIntensity > 0) {
+    const [er, eg, eb] = hexToLinear(material.emissive)
+    pbr.emissiveFactor = [er, eg, eb].map((channel) => channel * material.emissiveIntensity)
+  }
+  const index = materials.push(pbr) - 1
+  cache.set(key, index)
+  return index
+}
+
+function pushAccessor(
+  bin: Uint8Array[],
+  bufferViews: Record<string, unknown>[],
+  accessors: Record<string, unknown>[],
+  source: ArrayLike<number>,
+  type: 'VEC3' | 'SCALAR',
+  componentType: number,
+  withMinMax: boolean,
+) {
+  const array = typedCopy(source, componentType)
+  const pad = (4 - (currentLength(bin) % 4)) % 4
+  if (pad) bin.push(new Uint8Array(pad))
+  const byteOffset = currentLength(bin)
+  bin.push(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))
+  const viewIndex = bufferViews.push({
+    buffer: 0,
+    byteOffset,
+    byteLength: array.byteLength,
+    target: type === 'SCALAR' ? 34963 : 34962,
+  }) - 1
+  const count = type === 'VEC3' ? array.length / 3 : array.length
+  const accessor: Record<string, unknown> = { bufferView: viewIndex, componentType, count, type }
+  if (withMinMax && type === 'VEC3') {
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < array.length; i += 3) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        const value = Number(array[i + axis])
+        min[axis] = Math.min(min[axis], value)
+        max[axis] = Math.max(max[axis], value)
+      }
+    }
+    accessor.min = min
+    accessor.max = max
+  }
+  const index = accessors.push(accessor) - 1
+  return { index, byteLength: currentLength(bin) }
+}
+
+function typedCopy(source: ArrayLike<number>, componentType: number) {
+  if (componentType === 5126) return Float32Array.from(source)
+  if (componentType === 5125) return Uint32Array.from(source)
+  return Uint16Array.from(source)
+}
+
+function currentLength(chunks: Uint8Array[]) {
+  return chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+}
+
+function concat(chunks: Uint8Array[]) {
+  const out = new Uint8Array(currentLength(chunks))
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+function srgbToLinear(channel: number) {
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+}
+
+function hexToLinear(hex: string): [number, number, number] {
+  const normalized = hex.replace('#', '')
+  const value = Number.parseInt(normalized.length === 3
+    ? normalized.split('').map((char) => char + char).join('')
+    : normalized, 16)
+  const red = ((value >> 16) & 255) / 255
+  const green = ((value >> 8) & 255) / 255
+  const blue = (value & 255) / 255
+  return [srgbToLinear(red), srgbToLinear(green), srgbToLinear(blue)]
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
+  }
+  return btoa(binary)
+}
+
+function fmt(value: number) {
+  if (!Number.isFinite(value)) return '0.000000'
+  return value.toFixed(6)
+}
+
+function safeName(name: string) {
+  return name.replace(/[\r\n]+/g, ' ').trim() || 'mesh'
+}

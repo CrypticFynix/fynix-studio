@@ -1,0 +1,161 @@
+import { fail } from './errors.ts'
+import { applyGeometryPatch, defaultGeometry, PRIMITIVE_TYPES } from './geometry.ts'
+import { isValidId } from './ids.ts'
+import { resolveMaterial } from './materials.ts'
+import { isAncestor } from './graph.ts'
+import { isVec3 } from './read.ts'
+import {
+  SCENE_FORMAT,
+  SCENE_VERSION,
+  createEmptyScene,
+  type GeometryParams,
+  type PrimitiveType,
+  type SceneFile,
+  type SceneObject,
+  type SceneState,
+  type Transform,
+} from './types.ts'
+
+export function toSceneFile(scene: SceneState): SceneFile {
+  return {
+    format: SCENE_FORMAT,
+    version: SCENE_VERSION,
+    selection: scene.selection.filter((id) => scene.objects[id]),
+    objects: Object.values(scene.objects)
+      .sort((a, b) => a.createdIndex - b.createdIndex)
+      .map((obj) => structuredClone(obj)),
+  }
+}
+
+export function sceneToJson(scene: SceneState): string {
+  return JSON.stringify(toSceneFile(scene), null, 2)
+}
+
+export function sceneFromUnknown(input: unknown): SceneState {
+  const file = parseFile(input)
+  const scene = createEmptyScene()
+  const ordered = [...file.objects].sort((a, b) => a.createdIndex - b.createdIndex)
+  ordered.forEach((obj, index) => {
+    obj.createdIndex = index + 1
+    scene.objects[obj.id] = obj
+  })
+  scene.nextIndex = ordered.length + 1
+  scene.selection = file.selection.filter((id) => scene.objects[id])
+  for (const obj of Object.values(scene.objects)) {
+    if (obj.parentId && isAncestor(scene, obj.id, obj.parentId)) {
+      fail(`Object "${obj.id}" has a cyclic parent chain.`)
+    }
+  }
+  return scene
+}
+
+export function mergeScene(target: SceneState, incoming: SceneState) {
+  const reserved = new Set(Object.keys(target.objects))
+  const map = new Map<string, string>()
+  const ordered = Object.values(incoming.objects).sort((a, b) => a.createdIndex - b.createdIndex)
+  for (const obj of ordered) {
+    let id = obj.id
+    if (reserved.has(id)) {
+      let n = 2
+      while (reserved.has(`${obj.id}_${n}`)) n += 1
+      id = `${obj.id}_${n}`
+    }
+    reserved.add(id)
+    map.set(obj.id, id)
+  }
+  for (const obj of ordered) {
+    const copy = structuredClone(obj)
+    copy.id = map.get(obj.id) ?? obj.id
+    copy.parentId = obj.parentId ? map.get(obj.parentId) ?? null : null
+    copy.createdIndex = target.nextIndex
+    target.nextIndex += 1
+    target.objects[copy.id] = copy
+  }
+  target.selection = incoming.selection.map((id) => map.get(id)).filter((id): id is string => Boolean(id))
+}
+
+function parseFile(input: unknown): SceneFile {
+  let value = input
+  if (typeof input === 'string') {
+    try {
+      value = JSON.parse(input)
+    } catch {
+      fail('Scene JSON could not be parsed.')
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('Scene file must be an object.')
+  const record = value as Record<string, unknown>
+  if (record.format !== SCENE_FORMAT) fail(`Scene format must be "${SCENE_FORMAT}".`)
+  if (record.version !== SCENE_VERSION) fail(`Unsupported scene version "${String(record.version)}".`)
+  if (!Array.isArray(record.objects)) fail('Scene file is missing an objects array.')
+  const objects: SceneObject[] = record.objects.map((entry, index) => parseObject(entry, index))
+  const ids = new Set<string>()
+  for (const obj of objects) {
+    if (ids.has(obj.id)) fail(`Duplicate id "${obj.id}" in scene file.`)
+    ids.add(obj.id)
+  }
+  for (const obj of objects) {
+    if (obj.parentId && !ids.has(obj.parentId)) fail(`"${obj.id}" points at missing parent "${obj.parentId}".`)
+  }
+  const selection = Array.isArray(record.selection)
+    ? record.selection.filter((id): id is string => typeof id === 'string' && ids.has(id))
+    : []
+  return { format: SCENE_FORMAT, version: SCENE_VERSION, objects, selection }
+}
+
+function parseObject(entry: unknown, index: number): SceneObject {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail(`Object ${index + 1} is not an object.`)
+  const record = entry as Record<string, unknown>
+  if (typeof record.id !== 'string' || !isValidId(record.id)) fail(`Object ${index + 1} has an invalid id.`)
+  if (typeof record.name !== 'string' || !record.name.trim()) fail(`Object "${record.id}" needs a name.`)
+  if (record.kind !== 'mesh' && record.kind !== 'group') fail(`Object "${record.id}" has an unknown kind.`)
+  const transform = parseTransform(record.transform, record.id)
+  const parentId = record.parentId == null ? null : record.parentId
+  if (parentId != null && typeof parentId !== 'string') fail(`Object "${record.id}" has an invalid parent.`)
+  const createdIndex = typeof record.createdIndex === 'number' ? record.createdIndex : index + 1
+  const base: SceneObject = {
+    id: record.id,
+    name: record.name.trim(),
+    kind: record.kind,
+    parentId,
+    visible: record.visible !== false,
+    locked: record.locked === true,
+    transform,
+    createdIndex,
+  }
+  if (record.kind === 'group') return base
+  if (typeof record.primitive !== 'string' || !PRIMITIVE_TYPES.includes(record.primitive as PrimitiveType)) {
+    fail(`Mesh "${record.id}" has an unknown primitive.`)
+  }
+  const primitive = record.primitive as PrimitiveType
+  const geometryInput = record.geometry
+  if (!geometryInput || typeof geometryInput !== 'object' || Array.isArray(geometryInput)) {
+    fail(`Mesh "${record.id}" is missing geometry.`)
+  }
+  const geometry = applyGeometryPatch(defaultGeometry(primitive), geometryInput as Record<string, unknown>) as GeometryParams
+  if (geometry.type !== primitive) fail(`Mesh "${record.id}" geometry does not match its primitive.`)
+  const materialInput = record.material
+  if (!materialInput || typeof materialInput !== 'object' || Array.isArray(materialInput)) {
+    fail(`Mesh "${record.id}" is missing a material.`)
+  }
+  base.primitive = primitive
+  base.geometry = geometry
+  base.material = resolveMaterial(materialInput as Record<string, unknown>)
+  return base
+}
+
+function parseTransform(value: unknown, id: string): Transform {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`Object "${id}" is missing a transform.`)
+  const record = value as Record<string, unknown>
+  if (!isVec3(record.position) || !isVec3(record.rotation) || !isVec3(record.scale)) {
+    fail(`Object "${id}" transform needs position, rotation, and scale.`)
+  }
+  if (record.scale.x === 0 || record.scale.y === 0 || record.scale.z === 0) {
+    fail(`Object "${id}" has a zero scale.`)
+  }
+  return {
+    position: { ...record.position },
+    rotation: { ...record.rotation },
+    scale: { ...record.scale },
+  }
+}

@@ -1,0 +1,38 @@
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
+
+const SHORTCUTS = [
+  ['W / E / R', 'Translate, rotate, scale'],
+  ['F', 'Frame the selection'],
+  ['Delete', 'Delete the selection'],
+  ['Ctrl/Cmd D', 'Duplicate'],
+  ['Ctrl/Cmd G', 'Group'],
+  ['Ctrl/Cmd Z', 'Undo'],
+  ['Ctrl/Cmd Shift Z', 'Redo'],
+  ['Ctrl/Cmd Y', 'Redo'],
+  ['Ctrl/Cmd A', 'Select all'],
+  ['Escape', 'Clear selection'],
+  ['/', 'Focus the prompt'],
+]
+
+export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Shortcuts</DialogTitle>
+        </DialogHeader>
+        <ul className="space-y-2">
+          {SHORTCUTS.map(([keys, label]) => (
+            <li key={keys} className="flex items-center justify-between gap-4 text-sm">
+              <span>{label}</span>
+              <kbd className="rounded border border-border bg-secondary px-2 py-0.5 font-mono text-[11px]">{keys}</kbd>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+          The gizmo, these keys, and <code>window.aiModeler.executeCommand</code> all write the same undoable history.
+        </p>
+      </DialogContent>
+    </Dialog>
+  )
+}

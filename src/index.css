@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+:root {
+  --background: #10141b;
+  --foreground: #f4f6f8;
+  --card: #171c25;
+  --card-foreground: #f4f6f8;
+  --primary: #8ee0c6;
+  --primary-foreground: #10241c;
+  --secondary: #242b38;
+  --secondary-foreground: #f4f6f8;
+  --muted: #242b38;
+  --muted-foreground: #9aa3b5;
+  --accent: #e3a15a;
+  --accent-foreground: #2a1c0c;
+  --destructive: #f07178;
+  --border: #313a4b;
+  --input: #313a4b;
+  --ring: #8ee0c6;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: #10141b;
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+
+::selection { background: rgba(142, 224, 198, 0.28); }
+
+code { font-family: var(--font-mono); }

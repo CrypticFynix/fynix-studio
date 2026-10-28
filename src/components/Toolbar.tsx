@@ -1,0 +1,257 @@
+import {
+  ArrowDownToLine,
+  Box,
+  Circle,
+  Cone,
+  Copy,
+  Cylinder,
+  Download,
+  Globe,
+  House,
+  Keyboard,
+  LampDesk,
+  Magnet,
+  Move,
+  PanelLeft,
+  PanelRight,
+  Redo2,
+  RotateCw,
+  Scaling,
+  Square,
+  Torus,
+  Trash2,
+  Undo2,
+  Upload,
+  Bot,
+  Boxes,
+} from 'lucide-react'
+import { useRef, type ReactElement } from 'react'
+import type { PrimitiveType } from '../core/types.ts'
+import { useEngine } from '../hooks/useEngine.ts'
+import { downloadText } from '../lib/utils.ts'
+import { engine } from '../studio.ts'
+import { Button } from './ui/button.tsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+import { Separator } from './ui/separator.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
+
+const PRIMITIVES: Array<{ type: PrimitiveType; label: string; icon: typeof Box }> = [
+  { type: 'box', label: 'Box', icon: Box },
+  { type: 'sphere', label: 'Sphere', icon: Circle },
+  { type: 'cylinder', label: 'Cylinder', icon: Cylinder },
+  { type: 'cone', label: 'Cone', icon: Cone },
+  { type: 'torus', label: 'Torus', icon: Torus },
+  { type: 'plane', label: 'Plane', icon: Square },
+]
+
+export function Toolbar({
+  compact,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+  onShowShortcuts,
+}: {
+  compact: boolean
+  leftOpen: boolean
+  rightOpen: boolean
+  onToggleLeft: () => void
+  onToggleRight: () => void
+  onShowShortcuts: () => void
+}) {
+  const snap = useEngine()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const mode = snap.view.transformMode
+
+  async function onImport(file: File) {
+    const text = await file.text()
+    engine.execute('import_scene_json', { json: text, mode: 'replace' }, { source: 'human' })
+  }
+
+  function exportAs(kind: 'json' | 'obj' | 'stl' | 'gltf') {
+    const command = { json: 'export_scene_json', obj: 'export_obj', stl: 'export_stl', gltf: 'export_gltf' }[kind]
+    const result = engine.execute(command, {}, { source: 'human' })
+    if (!result.ok || !result.data || typeof result.data !== 'object') return
+    const file = result.data as { filename: string; text: string; mime: string }
+    downloadText(file.filename, file.text, file.mime)
+  }
+
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-[#10141b] px-2.5">
+      <div className="flex items-center gap-2 pr-1">
+        <svg viewBox="0 0 32 32" className="size-7" aria-hidden>
+          <rect x="3" y="9" width="16" height="16" rx="3.5" fill="#8ee0c6" />
+          <rect x="13" y="5" width="16" height="16" rx="3.5" fill="#e3a15a" />
+        </svg>
+        <div className="leading-tight">
+          <div className="text-[15px] font-semibold tracking-tight">Tandem</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">Studio 0.1</div>
+        </div>
+      </div>
+      <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
+      {compact && (
+        <>
+          <IconTip label={leftOpen ? 'Hide outliner' : 'Show outliner'}>
+            <Button variant={leftOpen ? 'secondary' : 'ghost'} size="icon" onClick={onToggleLeft} aria-label="Toggle outliner">
+              <PanelLeft />
+            </Button>
+          </IconTip>
+          <IconTip label={rightOpen ? 'Hide inspector' : 'Show inspector'}>
+            <Button variant={rightOpen ? 'secondary' : 'ghost'} size="icon" onClick={onToggleRight} aria-label="Toggle inspector">
+              <PanelRight />
+            </Button>
+          </IconTip>
+        </>
+      )}
+      <div className="flex items-center gap-0.5 overflow-x-auto">
+        {PRIMITIVES.map((item) => (
+          <IconTip key={item.type} label={`Add ${item.label}`}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Add ${item.label}`}
+              onClick={() => engine.execute('create_primitive', { type: item.type }, { source: 'human' })}
+            >
+              <item.icon />
+            </Button>
+          </IconTip>
+        ))}
+        <Separator orientation="vertical" className="mx-1 h-7" />
+        <IconTip label="Translate (W)">
+          <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Translate" onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
+            <Move />
+          </Button>
+        </IconTip>
+        <IconTip label="Rotate (E)">
+          <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label="Rotate" onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
+            <RotateCw />
+          </Button>
+        </IconTip>
+        <IconTip label="Scale (R)">
+          <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label="Scale" onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
+            <Scaling />
+          </Button>
+        </IconTip>
+        <IconTip label={snap.view.space === 'world' ? 'World space' : 'Local space'}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="px-2 font-mono text-[11px] tracking-wide"
+            onClick={() => engine.execute('set_coordinate_space', { space: snap.view.space === 'world' ? 'local' : 'world' }, { source: 'human' })}
+          >
+            <Globe />
+            {snap.view.space === 'world' ? 'World' : 'Local'}
+          </Button>
+        </IconTip>
+        <IconTip label="Grid snap">
+          <Button
+            variant={snap.view.gridSnap ? 'secondary' : 'ghost'}
+            size="icon"
+            aria-label="Toggle grid snap"
+            onClick={() => engine.execute('set_grid_snap', {}, { source: 'human' })}
+          >
+            <Magnet />
+          </Button>
+        </IconTip>
+        <Separator orientation="vertical" className="mx-1 h-7" />
+        <IconTip label="Place on ground">
+          <Button variant="ghost" size="icon" aria-label="Place on ground" onClick={() => engine.execute('place_on_ground', {}, { source: 'human' })}>
+            <ArrowDownToLine />
+          </Button>
+        </IconTip>
+        <IconTip label="Duplicate (Ctrl/Cmd D)">
+          <Button variant="ghost" size="icon" aria-label="Duplicate" onClick={() => engine.execute('duplicate_object', {}, { source: 'human' })}>
+            <Copy />
+          </Button>
+        </IconTip>
+        <IconTip label="Group (Ctrl/Cmd G)">
+          <Button variant="ghost" size="icon" aria-label="Group" onClick={() => engine.execute('group_objects', { ids: snap.scene.selection }, { source: 'human' })}>
+            <Boxes />
+          </Button>
+        </IconTip>
+        <IconTip label="Delete">
+          <Button variant="ghost" size="icon" aria-label="Delete" onClick={() => engine.execute('delete_object', {}, { source: 'human' })}>
+            <Trash2 />
+          </Button>
+        </IconTip>
+        <Separator orientation="vertical" className="mx-1 h-7" />
+        <IconTip label={snap.undoLabel ? `Undo ${snap.undoLabel}` : 'Nothing to undo'}>
+          <Button variant="ghost" size="icon" aria-label="Undo" disabled={!snap.canUndo} onClick={() => engine.undo('human')}>
+            <Undo2 />
+          </Button>
+        </IconTip>
+        <IconTip label={snap.redoLabel ? `Redo ${snap.redoLabel}` : 'Nothing to redo'}>
+          <Button variant="ghost" size="icon" aria-label="Redo" disabled={!snap.canRedo} onClick={() => engine.redo('human')}>
+            <Redo2 />
+          </Button>
+        </IconTip>
+      </div>
+      <div className="ml-auto flex items-center gap-1">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void onImport(file)
+            event.target.value = ''
+          }}
+        />
+        <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
+          <Upload />
+          Import
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm">
+              <Download />
+              Export
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel>Scene</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => exportAs('json')}>Scene JSON</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Mesh</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => exportAs('gltf')}>glTF</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportAs('obj')}>OBJ</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportAs('stl')}>STL</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="secondary" size="sm">
+              Examples
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'robot' }, { source: 'human' })}>
+              <Bot /> Robot
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'cottage' }, { source: 'human' })}>
+              <House /> Cottage
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'workshop' }, { source: 'human' })}>
+              <LampDesk /> Workshop
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <IconTip label="Shortcuts">
+          <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" onClick={onShowShortcuts}>
+            <Keyboard />
+          </Button>
+        </IconTip>
+      </div>
+    </header>
+  )
+}
+
+function IconTip({ label, children }: { label: string; children: ReactElement }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
