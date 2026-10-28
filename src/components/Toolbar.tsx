@@ -85,7 +85,7 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.1</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.2</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -117,17 +117,17 @@ export function Toolbar({
           </IconTip>
         ))}
         <Separator orientation="vertical" className="mx-1 h-7" />
-        <IconTip label="Translate (W)">
+        <IconTip label="Translate (T)">
           <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Translate" onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
             <Move />
           </Button>
         </IconTip>
-        <IconTip label="Rotate (E)">
+        <IconTip label="Rotate (R)">
           <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label="Rotate" onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
             <RotateCw />
           </Button>
         </IconTip>
-        <IconTip label="Scale (R)">
+        <IconTip label="Scale (S)">
           <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label="Scale" onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
             <Scaling />
           </Button>

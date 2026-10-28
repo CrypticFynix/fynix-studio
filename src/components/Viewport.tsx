@@ -4,9 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import * as THREE from 'three'
 import { canonical } from '../core/canonical.ts'
 import { buildGeometry } from '../core/geometry.ts'
+import { elementCenter, faceNormal, meshEdges, pickSubElement, transformSubElement } from '../core/mesh.ts'
+import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
-import type { SceneObject, Transform } from '../core/types.ts'
+import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
+import { setMeshPreview, useMeshPreview } from '../lib/meshPreview.ts'
 import { getNode, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
 
@@ -22,7 +25,7 @@ export function Viewport() {
   const primaryObject = summary.objects.find((object) => object.id === primary)
 
   return (
-    <div className="relative h-full min-h-0 min-w-0 flex-1">
+    <div className="relative h-full min-h-0 min-w-0 flex-1" onContextMenu={(event) => event.preventDefault()}>
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,#2a3548_0%,#151a23_46%,#0c0f14_100%)]" />
       <Canvas
         className="absolute inset-0"
@@ -81,11 +84,14 @@ export function Viewport() {
         />
         <OriginAxes />
         <SceneNodes parentId={null} />
-        <SelectionBounds ids={summary.selectedIds} />
-        <Gizmo />
+        <SelectionBounds ids={snap.view.selectionMode === 'object' ? summary.selectedIds : []} />
+        {snap.view.selectionMode === 'object' ? <Gizmo /> : <SubGizmo />}
         <OrbitControls
           makeDefault
           enableDamping
+          enableZoom
+          enableRotate
+          enablePan
           dampingFactor={0.12}
           rotateSpeed={0.85}
           zoomSpeed={0.85}
@@ -93,9 +99,15 @@ export function Viewport() {
           minDistance={0.4}
           maxDistance={80}
           target={[0, 1.15, 0]}
+          mouseButtons={{
+            LEFT: -1 as THREE.MOUSE,
+            MIDDLE: THREE.MOUSE.ROTATE,
+            RIGHT: THREE.MOUSE.PAN,
+          }}
         />
         <CameraRig />
       </Canvas>
+      <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           {(['perspective', 'top', 'front', 'right'] as const).map((preset) => (
@@ -116,9 +128,12 @@ export function Viewport() {
             Focus
           </button>
         </div>
-        <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#c5cedd] backdrop-blur">
-          {summary.objectCount} objects · {vertices.toLocaleString()} verts · {triangles.toLocaleString()} tris
-          {primaryObject ? ` · ${primaryObject.name}` : ''}
+        <div className="max-w-[46%] rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 text-right font-mono text-[11px] text-[#c5cedd] backdrop-blur">
+          <div>
+            {summary.objectCount} objects · {vertices.toLocaleString()} verts · {triangles.toLocaleString()} tris
+            {primaryObject ? ` · ${primaryObject.name}` : ''}
+          </div>
+          <div className="text-[10px] tracking-wide text-[#9aa6b8]">Middle orbit · Shift+middle pan · Right pan · Scroll zoom</div>
         </div>
       </div>
     </div>
@@ -140,11 +155,20 @@ function SceneNodes({ parentId }: { parentId: string | null }) {
 function SceneNode({ object, children }: { object: SceneObject; children: ReactNode }) {
   const ref = useRef<THREE.Group>(null)
   const snap = useEngine()
+  const preview = useMeshPreview()
+  const camera = useThree((state) => state.camera)
+  const size = useThree((state) => state.size)
   const selected = snap.scene.selection.includes(object.id)
   const [hovered, setHovered] = useState(false)
+  const [hoverElement, setHoverElement] = useState<{ kind: SubElementKind; index: number } | null>(null)
   const transformKey = canonical(object.transform)
-  const geometryKey = canonical(object.geometry ?? null)
-  const geometry = useMemo(() => (object.geometry ? buildGeometry(object.geometry) : null), [geometryKey, object.geometry])
+  const shownMesh = preview?.id === object.id ? preview.mesh : object.mesh
+  const meshKey = canonical(shownMesh ?? null)
+  const geometry = useMemo(() => {
+    if (shownMesh) return geometryFromMesh(shownMesh)
+    if (object.geometry) return buildGeometry(object.geometry)
+    return null
+  }, [meshKey, object.geometry, shownMesh])
 
   useEffect(() => () => geometry?.dispose(), [geometry])
 
@@ -177,7 +201,21 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           receiveShadow
           onClick={(event) => {
             event.stopPropagation()
-            engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+            if (snap.view.selectionMode === 'object') {
+              engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+              return
+            }
+            const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
+            if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
+          }}
+          onPointerMove={(event) => {
+            if (snap.view.selectionMode === 'object' || !selected) {
+              if (hoverElement) setHoverElement(null)
+              return
+            }
+            const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
+            const next = hit ? { kind: hit.kind, index: hit.index } : null
+            if (next?.kind !== hoverElement?.kind || next?.index !== hoverElement?.index) setHoverElement(next)
           }}
           onDoubleClick={(event) => {
             event.stopPropagation()
@@ -206,9 +244,277 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           />
         </mesh>
       )}
+      {shownMesh && selected && snap.view.selectionMode !== 'object' && (
+        <MeshOverlay
+          mesh={shownMesh}
+          hover={hoverElement}
+          selected={snap.scene.subSelection?.objectId === object.id ? snap.scene.subSelection : null}
+        />
+      )}
       {children}
     </group>
   )
+}
+
+function pickAt(
+  event: { pointer: { x: number; y: number }; ray: THREE.Ray },
+  object: SceneObject,
+  node: THREE.Object3D | null,
+  camera: THREE.Camera,
+  size: { width: number; height: number },
+  mode: SelectionMode,
+) {
+  if (!object.mesh || !node || mode === 'object') return null
+  node.updateWorldMatrix(true, false)
+  const matrix = node.matrixWorld
+  const localToWorld = (point: Vec3) => {
+    const vector = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(matrix)
+    return { x: vector.x, y: vector.y, z: vector.z }
+  }
+  const worldToScreen = (point: Vec3) => {
+    const vector = new THREE.Vector3(point.x, point.y, point.z).project(camera)
+    return { x: (vector.x * 0.5 + 0.5) * size.width, y: (1 - (vector.y * 0.5 + 0.5)) * size.height }
+  }
+  return pickSubElement({
+    mesh: object.mesh,
+    localToWorld,
+    worldToScreen,
+    rayOrigin: { x: event.ray.origin.x, y: event.ray.origin.y, z: event.ray.origin.z },
+    rayDirection: { x: event.ray.direction.x, y: event.ray.direction.y, z: event.ray.direction.z },
+    pointer: {
+      x: (event.pointer.x * 0.5 + 0.5) * size.width,
+      y: (1 - (event.pointer.y * 0.5 + 0.5)) * size.height,
+    },
+    mode,
+  })
+}
+
+function SelectionBar() {
+  const snap = useEngine()
+  const sub = snap.scene.subSelection
+  const owner = sub ? snap.scene.objects[sub.objectId] : undefined
+  const modes: Array<{ mode: SelectionMode; label: string; key: string }> = [
+    { mode: 'object', label: 'Object', key: '1' },
+    { mode: 'auto', label: 'Auto', key: '2' },
+    { mode: 'vertex', label: 'Vertex', key: '3' },
+    { mode: 'edge', label: 'Edge', key: '4' },
+    { mode: 'face', label: 'Face', key: '5' },
+  ]
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex items-start justify-between gap-3 px-3">
+      <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
+        {modes.map((item) => (
+          <button
+            key={item.mode}
+            type="button"
+            className={`rounded-full px-2.5 py-1 text-[11px] tracking-wide ${snap.view.selectionMode === item.mode ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+            onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
+          >
+            {item.label}
+            <span className="ml-1 font-mono opacity-70">{item.key}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={sub?.kind !== 'face'}
+          className="rounded-full px-2.5 py-1 text-[11px] tracking-wide text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
+          onClick={() => {
+            if (sub?.kind === 'face') engine.execute('extrude_face', { id: sub.objectId, faceIndex: sub.index, distance: 0.25 }, { source: 'human' })
+          }}
+        >
+          Extrude
+          <span className="ml-1 font-mono opacity-70">E</span>
+        </button>
+      </div>
+      <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#e7edf6] backdrop-blur">
+        {owner && sub ? `Selected: ${owner.name} › ${sub.kind[0].toUpperCase()}${sub.kind.slice(1)} #${sub.index}` : snap.view.selectionMode === 'object' ? 'Object mode' : `${snap.view.selectionMode} mode`}
+      </div>
+    </div>
+  )
+}
+
+function MeshOverlay({
+  mesh,
+  hover,
+  selected,
+}: {
+  mesh: EditableMesh
+  hover: { kind: SubElementKind; index: number } | null
+  selected: { kind: SubElementKind; index: number } | null
+}) {
+  const edgePositions = useMemo(() => {
+    const data: number[] = []
+    for (const edge of meshEdges(mesh)) {
+      const a = mesh.positions[edge.a]
+      const b = mesh.positions[edge.b]
+      data.push(a.x, a.y, a.z, b.x, b.y, b.z)
+    }
+    return new Float32Array(data)
+  }, [mesh])
+  const vertexPositions = useMemo(() => new Float32Array(mesh.positions.flatMap((position) => [position.x, position.y, position.z])), [mesh])
+  const selectedEdge = selected?.kind === 'edge' ? meshEdges(mesh)[selected.index] : undefined
+  const hoverEdge = hover?.kind === 'edge' ? meshEdges(mesh)[hover.index] : undefined
+  const faceGeometry = useMemo(() => {
+    if (selected?.kind !== 'face') return null
+    const face = mesh.faces[selected.index]
+    if (!face) return null
+    const normal = faceNormal(mesh, selected.index)
+    const positions: number[] = []
+    for (let i = 1; i < face.length - 1; i += 1) {
+      for (const corner of [0, i, i + 1]) {
+        const point = mesh.positions[face[corner]]
+        positions.push(point.x + normal.x * 0.004, point.y + normal.y * 0.004, point.z + normal.z * 0.004)
+      }
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    return geometry
+  }, [mesh, selected])
+
+  return (
+    <group raycast={() => null}>
+      <lineSegments raycast={() => null}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[edgePositions, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial color="#8aa0b8" transparent opacity={0.85} />
+      </lineSegments>
+      <points raycast={() => null}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[vertexPositions, 3]} />
+        </bufferGeometry>
+        <pointsMaterial color="#d5deea" size={5} sizeAttenuation={false} />
+      </points>
+      {selected?.kind === 'vertex' && mesh.positions[selected.index] && (
+        <mesh position={[mesh.positions[selected.index].x, mesh.positions[selected.index].y, mesh.positions[selected.index].z]} raycast={() => null}>
+          <sphereGeometry args={[0.035, 12, 8]} />
+          <meshBasicMaterial color="#8ee0c6" depthTest={false} />
+        </mesh>
+      )}
+      {hover?.kind === 'vertex' && hover.index !== selected?.index && mesh.positions[hover.index] && (
+        <mesh position={[mesh.positions[hover.index].x, mesh.positions[hover.index].y, mesh.positions[hover.index].z]} raycast={() => null}>
+          <sphereGeometry args={[0.028, 10, 8]} />
+          <meshBasicMaterial color="#f0c27a" depthTest={false} />
+        </mesh>
+      )}
+      {selectedEdge && <EdgeLine mesh={mesh} a={selectedEdge.a} b={selectedEdge.b} color="#8ee0c6" />}
+      {hoverEdge && hover?.index !== selected?.index && <EdgeLine mesh={mesh} a={hoverEdge.a} b={hoverEdge.b} color="#f0c27a" />}
+      {faceGeometry && (
+        <mesh geometry={faceGeometry} raycast={() => null}>
+          <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+    </group>
+  )
+}
+
+function EdgeLine({ mesh, a, b, color }: { mesh: EditableMesh; a: number; b: number; color: string }) {
+  const positions = useMemo(() => {
+    const start = mesh.positions[a]
+    const end = mesh.positions[b]
+    return new Float32Array([start.x, start.y, start.z, end.x, end.y, end.z])
+  }, [a, b, mesh])
+  return (
+    <lineSegments raycast={() => null}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+      </bufferGeometry>
+      <lineBasicMaterial color={color} depthTest={false} />
+    </lineSegments>
+  )
+}
+
+function SubGizmo() {
+  const snap = useEngine()
+  const sub = snap.scene.subSelection
+  const helper = useMemo(() => new THREE.Object3D(), [])
+  const drag = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 } | null>(null)
+  const object = sub ? snap.scene.objects[sub.objectId] : undefined
+
+  useLayoutEffect(() => {
+    const node = sub ? getNode(sub.objectId) : undefined
+    const mesh = object?.mesh
+    if (!node || !sub || !mesh) return
+    const center = elementCenter(mesh, sub.kind, sub.index)
+    node.add(helper)
+    helper.position.set(center.x, center.y, center.z)
+    helper.rotation.set(0, 0, 0)
+    helper.scale.set(1, 1, 1)
+    return () => {
+      node.remove(helper)
+    }
+  }, [helper, object?.mesh, sub])
+
+  if (!sub || !object?.mesh || object.locked || !object.visible) return null
+  const snapOn = snap.view.gridSnap
+  return (
+    <TransformControls
+      object={helper}
+      mode={snap.view.transformMode}
+      space="local"
+      size={0.7}
+      translationSnap={snapOn ? snap.view.snapTranslation : null}
+      rotationSnap={snapOn ? THREE.MathUtils.degToRad(snap.view.snapRotation) : null}
+      scaleSnap={snapOn ? snap.view.snapScale : null}
+      onMouseDown={() => {
+        skipSelectionClear.current = true
+        setDragging(sub.objectId, true)
+        drag.current = { position: helper.position.clone(), quaternion: helper.quaternion.clone(), scale: helper.scale.clone() }
+      }}
+      onObjectChange={() => {
+        const start = drag.current
+        const mesh = object.mesh
+        if (!start || !mesh || !sub) return
+        setMeshPreview({ id: sub.objectId, mesh: previewFromHelper(mesh, sub.kind, sub.index, helper, start) })
+      }}
+      onMouseUp={() => {
+        const start = drag.current
+        const mesh = object.mesh
+        setDragging(sub.objectId, false)
+        window.setTimeout(() => {
+          skipSelectionClear.current = false
+        }, 0)
+        if (!start || !mesh || !sub) {
+          setMeshPreview(null)
+          return
+        }
+        const change = deltaFromHelper(helper, start)
+        setMeshPreview(null)
+        if (change) engine.execute('transform_sub_element', { id: sub.objectId, kind: sub.kind, index: sub.index, ...change }, { source: 'human' })
+      }}
+    />
+  )
+}
+
+function previewFromHelper(
+  mesh: EditableMesh,
+  kind: SubElementKind,
+  index: number,
+  helper: THREE.Object3D,
+  start: { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 },
+) {
+  return transformSubElement(mesh, kind, index, deltaFromHelper(helper, start) ?? {})
+}
+
+function deltaFromHelper(helper: THREE.Object3D, start: { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }) {
+  const translate = { x: helper.position.x - start.position.x, y: helper.position.y - start.position.y, z: helper.position.z - start.position.z }
+  const quaternion = helper.quaternion.clone().multiply(start.quaternion.clone().invert())
+  const euler = new THREE.Euler().setFromQuaternion(quaternion, 'XYZ')
+  const rotate = {
+    x: THREE.MathUtils.radToDeg(euler.x),
+    y: THREE.MathUtils.radToDeg(euler.y),
+    z: THREE.MathUtils.radToDeg(euler.z),
+  }
+  const scale = {
+    x: helper.scale.x / (start.scale.x || 1),
+    y: helper.scale.y / (start.scale.y || 1),
+    z: helper.scale.z / (start.scale.z || 1),
+  }
+  const change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 } = {}
+  if (Math.hypot(translate.x, translate.y, translate.z) > 1e-4) change.translate = translate
+  if (Math.hypot(rotate.x, rotate.y, rotate.z) > 0.05) change.rotate = rotate
+  if (Math.abs(scale.x - 1) + Math.abs(scale.y - 1) + Math.abs(scale.z - 1) > 1e-3) change.scale = scale
+  return Object.keys(change).length ? change : null
 }
 
 function Gizmo() {

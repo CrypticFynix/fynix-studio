@@ -1,18 +1,22 @@
 import { childrenOf } from './graph.ts'
 import { geometryStats } from './geometry.ts'
+import { meshEdges, meshTriangleCount } from './mesh.ts'
 import { decomposeMatrix, roundTransform, worldBounds, worldMatrix } from './spatial.ts'
-import type { ObjectSummary, SceneState, SceneSummary } from './types.ts'
+import type { ObjectSummary, SceneState, SceneSummary, ViewState } from './types.ts'
 
-export function summarize(scene: SceneState): SceneSummary {
+export function summarize(scene: SceneState, view?: ViewState): SceneSummary {
   const objects = Object.values(scene.objects)
     .sort((a, b) => a.createdIndex - b.createdIndex)
     .map((obj) => summarizeObject(scene, obj.id))
   const selectedIds = scene.selection.filter((id) => scene.objects[id])
+  const sub = scene.subSelection
   return {
     units: { length: 'meters', rotation: 'degrees', up: 'Y', front: '+Z' },
     objectCount: objects.length,
     selectedIds,
     primarySelection: selectedIds[selectedIds.length - 1] ?? null,
+    selectionMode: view?.selectionMode ?? 'object',
+    subSelection: sub && scene.objects[sub.objectId] ? { ...sub, label: `${sub.kind} #${sub.index}` } : null,
     objects,
     spatialRelationships: relationships(objects),
   }
@@ -23,8 +27,17 @@ function summarizeObject(scene: SceneState, id: string): ObjectSummary {
   const world = roundTransform(decomposeMatrix(worldMatrix(scene, id)))
   const bounds = worldBounds(scene, id)
   let vertexCount = 0
+  let edgeCount = 0
+  let faceCount = 0
   let triangleCount = 0
-  if (obj.kind === 'mesh' && obj.geometry) {
+  let edited = false
+  if (obj.mesh) {
+    vertexCount = obj.mesh.positions.length
+    edgeCount = meshEdges(obj.mesh).length
+    faceCount = obj.mesh.faces.length
+    triangleCount = meshTriangleCount(obj.mesh)
+    edited = obj.mesh.edited
+  } else if (obj.kind === 'mesh' && obj.geometry) {
     const stats = geometryStats(obj.geometry)
     vertexCount = stats.vertices
     triangleCount = stats.triangles
@@ -49,7 +62,10 @@ function summarizeObject(scene: SceneState, id: string): ObjectSummary {
     geometry: obj.geometry ?? null,
     material: obj.material ?? null,
     vertexCount,
+    edgeCount,
+    faceCount,
     triangleCount,
+    edited,
   }
 }
 

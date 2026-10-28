@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { GEOMETRY_FIELDS } from '../core/geometry.ts'
 import { MATERIAL_PRESETS, PRESET_NAMES } from '../core/materials.ts'
 import { summarize } from '../core/summary.ts'
@@ -45,6 +45,16 @@ export function Inspector() {
                 {object.primitive ? ` · ${object.primitive}` : ' · group'}
               </button>
             </div>
+            {snap.scene.subSelection?.objectId === object.id && (
+              <p className="rounded-md bg-[#1c2a28] px-2 py-1.5 font-mono text-xs text-[#8ee0c6]">
+                Selected: {object.name} › {snap.scene.subSelection.kind} #{snap.scene.subSelection.index}
+              </p>
+            )}
+            {snap.scene.subSelection?.objectId === object.id && snap.scene.subSelection.kind === 'face' && (
+              <Section title="Extrude face">
+                <ExtrudeControl id={object.id} faceIndex={snap.scene.subSelection.index} disabled={object.locked} />
+              </Section>
+            )}
             {object.locked && <p className="rounded-md bg-secondary px-2 py-1.5 text-xs text-muted-foreground">Locked. Unlock it in the outliner to edit.</p>}
             <Section title="Local transform">
               <Vec3Fields
@@ -231,6 +241,23 @@ function MaterialSlider({ label, value, disabled, onChange }: { label: string; v
       <Slider disabled={disabled} min={0} max={1} step={0.01} value={[value]} onValueChange={([next]) => onChange(next)} aria-label={label} />
       <span className="font-mono text-foreground">{formatNumber(value, 2)}</span>
     </label>
+  )
+}
+
+function ExtrudeControl({ id, faceIndex, disabled }: { id: string; faceIndex: number; disabled: boolean }) {
+  const [distance, setDistance] = useState(0.25)
+  return (
+    <div className="space-y-2">
+      <NumericField label="Dist" value={distance} step={0.05} disabled={disabled} onCommit={setDistance} />
+      <button
+        type="button"
+        disabled={disabled}
+        className="h-8 w-full rounded-md bg-[#8ee0c6] text-xs font-medium text-[#10241c] disabled:opacity-40"
+        onClick={() => engine.execute('extrude_face', { id, faceIndex, distance }, { source: 'human' })}
+      >
+        Extrude face (E)
+      </button>
+    </div>
   )
 }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
+import { buildEditableMesh, elementVertexIndices, extrudeFace, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, localBounds, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
@@ -10,6 +11,7 @@ import {
   asRecord,
   mergeVec,
   readBoolean,
+  readNumber,
   readOptionalBoolean,
   readOptionalNumber,
   readOptionalString,
@@ -163,6 +165,7 @@ function createPrimitive(state: AppState, args: Record<string, unknown>): Handle
     transform: { position, rotation, scale },
     geometry,
     material,
+    mesh: buildEditableMesh(geometry),
     createdIndex: stamp(state.scene),
   }
   state.scene.objects[id] = object
@@ -220,13 +223,15 @@ function deleteObject(state: AppState, args: Record<string, unknown>): HandlerRe
   const names = roots.map((id) => state.scene.objects[id].name)
   for (const id of all) delete state.scene.objects[id]
   state.scene.selection = state.scene.selection.filter((id) => state.scene.objects[id])
+  if (state.scene.subSelection && !state.scene.objects[state.scene.subSelection.objectId]) state.scene.subSelection = null
   return { data: { ids: all }, label: names.length === 1 ? `Delete ${names[0]}` : `Delete ${all.length} objects` }
 }
 
 function selectObject(state: AppState, args: Record<string, unknown>): HandlerResult {
   if (args.mode === 'clear' || args.target === 'none') {
-    if (state.scene.selection.length === 0) return { silent: true }
+    if (state.scene.selection.length === 0 && !state.scene.subSelection) return { silent: true }
     state.scene.selection = []
+    state.scene.subSelection = null
     return { label: 'Clear selection', data: { ids: [] } }
   }
   if (args.target === 'all') {
@@ -258,6 +263,7 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
     }
     state.scene.selection = [...next]
   } else fail('Selection mode must be replace, add, remove, toggle, or clear.')
+  if (state.scene.subSelection && !state.scene.selection.includes(state.scene.subSelection.objectId)) state.scene.subSelection = null
   return { label: 'Select', data: { ids: [...state.scene.selection] } }
 }
 
@@ -364,6 +370,8 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
     assertEditable(obj, 'edit its geometry')
     if (!obj.geometry) fail(`${obj.name} has no geometry.`)
     obj.geometry = applyGeometryPatch(obj.geometry, patch)
+    obj.mesh = buildEditableMesh(obj.geometry)
+    if (state.scene.subSelection?.objectId === id) state.scene.subSelection = null
   }
   return { data: { ids }, label: 'Edit geometry' }
 }
@@ -454,6 +462,7 @@ function renameObject(state: AppState, args: Record<string, unknown>): HandlerRe
 function clearScene(state: AppState): HandlerResult {
   state.scene.objects = {}
   state.scene.selection = []
+  state.scene.subSelection = null
   state.scene.nextIndex = 1
   return { label: 'Clear scene', data: { objectCount: 0 } }
 }
@@ -545,6 +554,102 @@ function modeCommand(state: AppState, args: Record<string, unknown>): HandlerRes
   if (state.view.transformMode === mode) return { silent: true, data: { mode } }
   state.view.transformMode = mode as TransformMode
   return { label: `Mode ${mode}`, data: { mode } }
+}
+
+function lookupMesh(state: AppState, id: string, editable: boolean) {
+  const obj = resolveObject(state.scene, id)
+  if (editable) assertEditable(obj, 'edit its mesh')
+  if (!obj.mesh) fail(`${obj.name} has no editable mesh.`)
+  return obj
+}
+
+function subLabel(kind: string, index: number) {
+  return `${kind} #${index}`
+}
+
+function selectSubElement(state: AppState, args: Record<string, unknown>): HandlerResult {
+  if (args.clear === true) {
+    state.scene.subSelection = null
+    return { label: 'Clear sub-selection', data: { subSelection: null } }
+  }
+  const obj = lookupMesh(state, readString(args.id, 'id'), false)
+  const kind = args.kind
+  if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail('kind must be vertex, edge, or face.')
+  const index = readNumber(args.index ?? args.faceIndex, 'index')
+  const count = kind === 'vertex'
+    ? obj.mesh!.positions.length
+    : kind === 'edge'
+      ? meshEdges(obj.mesh!).length
+      : obj.mesh!.faces.length
+  if (!Number.isInteger(index) || index < 0 || index >= count) fail(`${kind} #${index} is outside 0..${count - 1}.`)
+  state.scene.selection = [obj.id]
+  state.scene.subSelection = { objectId: obj.id, kind, index }
+  return { label: `Select ${obj.name} ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
+}
+
+function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' | 'face', index: number, change: { translate?: { x: number; y: number; z: number }; rotate?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) {
+  const obj = lookupMesh(state, id, true)
+  if (elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
+  obj.mesh = transformSubElement(obj.mesh!, kind, index, change)
+  state.scene.selection = [obj.id]
+  state.scene.subSelection = { objectId: obj.id, kind, index }
+  return obj
+}
+
+function transformSubElementCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const kind = args.kind
+  if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail('kind must be vertex, edge, or face.')
+  const index = readNumber(args.index ?? args.faceIndex, 'index')
+  const translate = args.translate ? readPartialVec(args.translate, 'translate') : undefined
+  const rotate = args.rotate ? readPartialVec(args.rotate, 'rotate') : undefined
+  const scale = args.scale ? readPartialVec(args.scale, 'scale') : undefined
+  if (!translate && !rotate && !scale) fail('Provide translate, rotate (degrees), or scale.')
+  const obj = applySubTransform(state, readString(args.id, 'id'), kind, index, {
+    translate: translate ? { x: translate.x ?? 0, y: translate.y ?? 0, z: translate.z ?? 0 } : undefined,
+    rotate: rotate ? { x: rotate.x ?? 0, y: rotate.y ?? 0, z: rotate.z ?? 0 } : undefined,
+    scale: scale ? { x: scale.x ?? 1, y: scale.y ?? 1, z: scale.z ?? 1 } : undefined,
+  })
+  return { label: `Transform ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
+}
+
+function moveElement(state: AppState, args: Record<string, unknown>, kind: 'vertex' | 'edge' | 'face'): HandlerResult {
+  const index = readNumber(args.index, 'index')
+  const delta = args.delta ? { x: 0, y: 0, z: 0, ...readPartialVec(args.delta, 'delta') } : null
+  const position = args.position ? { x: 0, y: 0, z: 0, ...readPartialVec(args.position, 'position') } : null
+  const obj = lookupMesh(state, readString(args.id, 'id'), true)
+  if (kind === 'vertex' && position) {
+    obj.mesh = moveVertices(obj.mesh!, [{ index, position }])
+  } else if (delta) {
+    obj.mesh = transformSubElement(obj.mesh!, kind, index, { translate: delta })
+  } else fail('Provide delta or, for a vertex, position.')
+  state.scene.selection = [obj.id]
+  state.scene.subSelection = { objectId: obj.id, kind, index }
+  return { label: `Move ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
+}
+
+function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const faceIndex = readNumber(args.faceIndex ?? args.index, 'faceIndex')
+  const distance = readNumber(args.distance, 'distance')
+  const obj = lookupMesh(state, readString(args.id, 'id'), true)
+  try {
+    obj.mesh = extrudeFace(obj.mesh!, faceIndex, distance)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Could not extrude that face.')
+  }
+  state.scene.selection = [obj.id]
+  state.scene.subSelection = { objectId: obj.id, kind: 'face', index: faceIndex }
+  return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex, distance } }
+}
+
+function setSelectionMode(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const mode = args.mode
+  if (mode !== 'object' && mode !== 'auto' && mode !== 'vertex' && mode !== 'edge' && mode !== 'face') {
+    fail('mode must be object, auto, vertex, edge, or face.')
+  }
+  if (state.view.selectionMode === mode) return { silent: true, data: { mode } }
+  state.view.selectionMode = mode
+  if (mode === 'object') state.scene.subSelection = null
+  return { label: `Select ${mode}`, data: { mode } }
 }
 
 export const COMMANDS: CommandDef[] = [
@@ -792,7 +897,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'set_transform_mode',
     undoable: false,
-    description: 'Set the viewport gizmo to translate, rotate, or scale. Equivalent to the W, E, and R keys.',
+    description: 'Set the viewport gizmo to translate, rotate, or scale. Equivalent to the T, R, and S keys.',
     inputSchema: { type: 'object', required: ['mode'], properties: { mode: { type: 'string', enum: ['translate', 'rotate', 'scale'] } } },
     run: modeCommand,
   },
@@ -839,7 +944,79 @@ export const COMMANDS: CommandDef[] = [
     undoable: false,
     description: 'Return the semantic scene summary: objects, hierarchy, world transforms, bounds, materials, and spatial relationships such as what sits on what. Prefer this over parsing geometry.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: summarize(state.scene), label: 'Scene summary' }),
+    run: (state) => ({ data: summarize(state.scene, state.view), label: 'Scene summary' }),
+  },
+  {
+    name: 'set_selection_mode',
+    undoable: false,
+    description: 'Choose how the viewport picks elements. object (key 1) selects whole objects. auto (key 2) picks the nearest vertex, edge, or face under the cursor. vertex, edge, and face lock the filter (keys 3, 4, and 5).',
+    inputSchema: { type: 'object', required: ['mode'], properties: { mode: { type: 'string', enum: ['object', 'auto', 'vertex', 'edge', 'face'] } } },
+    run: setSelectionMode,
+  },
+  {
+    name: 'select_sub_element',
+    undoable: false,
+    description: 'Select one vertex, edge, or face by zero-based index. Also selects the owning object. Pass clear true to drop the sub-selection. Edge indices come from the mesh edge list in face-walk order.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
+        index: { type: 'number' },
+        clear: { type: 'boolean' },
+      },
+    },
+    run: selectSubElement,
+  },
+  {
+    name: 'transform_sub_element',
+    undoable: true,
+    description: 'Translate, rotate (degrees), or scale the vertices of a vertex, edge, or face around that element\'s center. Translate is in the object\'s local axes, meters. This is what the sub-object gizmo commits.',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'kind', 'index'],
+      properties: {
+        id: idSchema,
+        kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
+        index: { type: 'number' },
+        translate: vec3,
+        rotate: vec3,
+        scale: vec3,
+      },
+    },
+    run: transformSubElementCommand,
+  },
+  {
+    name: 'move_vertex',
+    undoable: true,
+    description: 'Move one vertex by a local delta or to an absolute local position. index is zero-based.',
+    inputSchema: { type: 'object', required: ['id', 'index'], properties: { id: idSchema, index: { type: 'number' }, delta: vec3, position: vec3 } },
+    run: (state, args) => moveElement(state, args, 'vertex'),
+  },
+  {
+    name: 'move_edge',
+    undoable: true,
+    description: 'Move both vertices of an edge by a local delta in meters. index is the zero-based edge from the mesh edge list.',
+    inputSchema: { type: 'object', required: ['id', 'index', 'delta'], properties: { id: idSchema, index: { type: 'number' }, delta: vec3 } },
+    run: (state, args) => moveElement(state, args, 'edge'),
+  },
+  {
+    name: 'move_face',
+    undoable: true,
+    description: 'Move every vertex of a face by a local delta in meters. face index is zero-based.',
+    inputSchema: { type: 'object', required: ['id', 'index', 'delta'], properties: { id: idSchema, index: { type: 'number' }, delta: vec3 } },
+    run: (state, args) => moveElement(state, args, 'face'),
+  },
+  {
+    name: 'extrude_face',
+    undoable: true,
+    description: 'Extrude one face along its normal by distance meters. Builds side walls to the new cap and leaves that cap selected. Positive distance follows the outward normal. Example: {"id":"cube_1","faceIndex":0,"distance":0.25}.',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'faceIndex', 'distance'],
+      properties: { id: idSchema, faceIndex: { type: 'number' }, index: { type: 'number' }, distance: { type: 'number' } },
+    },
+    run: extrudeFaceCommand,
   },
 ]
 

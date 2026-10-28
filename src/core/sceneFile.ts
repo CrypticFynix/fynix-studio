@@ -1,5 +1,6 @@
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, PRIMITIVE_TYPES } from './geometry.ts'
+import { buildEditableMesh } from './mesh.ts'
 import { isValidId } from './ids.ts'
 import { resolveMaterial } from './materials.ts'
 import { isAncestor } from './graph.ts'
@@ -13,6 +14,7 @@ import {
   type SceneFile,
   type SceneObject,
   type SceneState,
+  type SubSelection,
   type Transform,
 } from './types.ts'
 
@@ -21,6 +23,7 @@ export function toSceneFile(scene: SceneState): SceneFile {
     format: SCENE_FORMAT,
     version: SCENE_VERSION,
     selection: scene.selection.filter((id) => scene.objects[id]),
+    subSelection: scene.subSelection && scene.objects[scene.subSelection.objectId] ? scene.subSelection : null,
     objects: Object.values(scene.objects)
       .sort((a, b) => a.createdIndex - b.createdIndex)
       .map((obj) => structuredClone(obj)),
@@ -41,6 +44,7 @@ export function sceneFromUnknown(input: unknown): SceneState {
   })
   scene.nextIndex = ordered.length + 1
   scene.selection = file.selection.filter((id) => scene.objects[id])
+  scene.subSelection = file.subSelection && scene.objects[file.subSelection.objectId] ? file.subSelection : null
   for (const obj of Object.values(scene.objects)) {
     if (obj.parentId && isAncestor(scene, obj.id, obj.parentId)) {
       fail(`Object "${obj.id}" has a cyclic parent chain.`)
@@ -100,7 +104,18 @@ function parseFile(input: unknown): SceneFile {
   const selection = Array.isArray(record.selection)
     ? record.selection.filter((id): id is string => typeof id === 'string' && ids.has(id))
     : []
-  return { format: SCENE_FORMAT, version: SCENE_VERSION, objects, selection }
+  const subSelection = parseSubSelection(record.subSelection, ids)
+  return { format: SCENE_FORMAT, version: SCENE_VERSION, objects, selection, subSelection }
+}
+
+function parseSubSelection(value: unknown, ids: Set<string>): SubSelection | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as { objectId?: unknown; kind?: unknown; index?: unknown }
+  const kind = record.kind
+  if (typeof record.objectId !== 'string' || !ids.has(record.objectId)) return null
+  if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') return null
+  if (typeof record.index !== 'number' || !Number.isInteger(record.index) || record.index < 0) return null
+  return { objectId: record.objectId, kind, index: record.index }
 }
 
 function parseObject(entry: unknown, index: number): SceneObject {
@@ -141,7 +156,26 @@ function parseObject(entry: unknown, index: number): SceneObject {
   base.primitive = primitive
   base.geometry = geometry
   base.material = resolveMaterial(materialInput as Record<string, unknown>)
+  base.mesh = parseMesh(record.mesh, record.id) ?? buildEditableMesh(geometry)
   return base
+}
+
+function parseMesh(value: unknown, id: string) {
+  if (value == null) return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`Mesh "${id}" has an invalid editable mesh.`)
+  const record = value as { positions?: unknown; faces?: unknown; edited?: unknown }
+  if (!Array.isArray(record.positions) || !Array.isArray(record.faces)) fail(`Mesh "${id}" is missing positions or faces.`)
+  const positions = record.positions.map((point) => {
+    if (!isVec3(point)) fail(`Mesh "${id}" has a bad vertex.`)
+    return { x: point.x, y: point.y, z: point.z }
+  })
+  const faces = record.faces.map((face) => {
+    if (!Array.isArray(face) || face.length < 3 || face.some((index) => typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= positions.length)) {
+      fail(`Mesh "${id}" has a bad face.`)
+    }
+    return [...face]
+  })
+  return { positions, faces, edited: record.edited === true }
 }
 
 function parseTransform(value: unknown, id: string): Transform {

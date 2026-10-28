@@ -7,6 +7,7 @@ import { Toolbar } from './components/Toolbar.tsx'
 import { Viewport } from './components/Viewport.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import { useEngine } from './hooks/useEngine.ts'
+import { selectionModeForKey, transformModeForKey } from './core/shortcuts.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
 
@@ -63,9 +64,14 @@ export default function App() {
         engine.execute('delete_object', {}, { source: 'human' })
         return
       }
-      if (key === 'w') engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })
-      if (key === 'e') engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })
-      if (key === 'r') engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })
+      const transform = transformModeForKey(key)
+      if (transform) engine.execute('set_transform_mode', { mode: transform }, { source: 'human' })
+      const selectionMode = selectionModeForKey(event.key)
+      if (selectionMode) engine.execute('set_selection_mode', { mode: selectionMode }, { source: 'human' })
+      if (key === 'e') {
+        const sub = engine.getScene().subSelection
+        if (sub?.kind === 'face') engine.execute('extrude_face', { id: sub.objectId, faceIndex: sub.index, distance: 0.25 }, { source: 'human' })
+      }
       if (key === 'f') engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
       if (event.key === 'Escape') engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
       if (event.key === '?') setShortcutsOpen(true)

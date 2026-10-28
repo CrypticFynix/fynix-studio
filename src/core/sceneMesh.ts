@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { buildGeometry } from './geometry.ts'
+import { meshToTriangles } from './mesh.ts'
+import type { EditableMesh } from './types.ts'
 import type { MaterialProps, SceneState, Transform } from './types.ts'
 
 export function applyObjectTransform(object: THREE.Object3D, transform: Transform) {
@@ -36,8 +38,9 @@ export function buildThreeTree(scene: SceneState): THREE.Group {
     node.name = obj.name
     node.visible = obj.visible
     applyObjectTransform(node, obj.transform)
-    if (obj.kind === 'mesh' && obj.geometry && obj.material) {
-      const mesh = new THREE.Mesh(buildGeometry(obj.geometry), buildStandardMaterial(obj.material))
+    if (obj.kind === 'mesh' && obj.material && (obj.mesh || obj.geometry)) {
+      const geometry = obj.mesh ? geometryFromMesh(obj.mesh) : buildGeometry(obj.geometry!)
+      const mesh = new THREE.Mesh(geometry, buildStandardMaterial(obj.material))
       mesh.name = obj.name
       mesh.castShadow = true
       mesh.receiveShadow = true
@@ -52,6 +55,21 @@ export function buildThreeTree(scene: SceneState): THREE.Group {
     parent.add(node)
   }
   return root
+}
+
+export function geometryFromMesh(mesh: EditableMesh) {
+  const positions: number[] = []
+  const normals: number[] = []
+  for (const [a, b, c, normal] of meshToTriangles(mesh)) {
+    for (const point of [a, b, c]) {
+      positions.push(point.x, point.y, point.z)
+      normals.push(normal.x, normal.y, normal.z)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  return geometry
 }
 
 export function disposeThreeTree(root: THREE.Object3D) {

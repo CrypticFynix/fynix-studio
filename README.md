@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.1 ships the modeling kernel, a semantic scene graph, and a studio layout you can run in the browser or in Electron.
+Version 0.2 adds orbit on middle-click, pan on Shift+middle-click, T/R/S transform keys, and vertex, edge, and face editing with single-face extrusion.
 
 ## Run it
 

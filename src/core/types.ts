@@ -74,6 +74,20 @@ export type Transform = {
   scale: Vec3
 }
 
+export type EditableMesh = {
+  positions: Vec3[]
+  faces: number[][]
+  edited: boolean
+}
+
+export type SubElementKind = 'vertex' | 'edge' | 'face'
+
+export type SubSelection = {
+  objectId: string
+  kind: SubElementKind
+  index: number
+}
+
 export type SceneObject = {
   id: string
   name: string
@@ -85,16 +99,19 @@ export type SceneObject = {
   transform: Transform
   geometry?: GeometryParams
   material?: MaterialProps
+  mesh?: EditableMesh
   createdIndex: number
 }
 
 export type SceneState = {
   objects: Record<string, SceneObject>
   selection: string[]
+  subSelection: SubSelection | null
   nextIndex: number
 }
 
 export type TransformMode = 'translate' | 'rotate' | 'scale'
+export type SelectionMode = 'object' | 'auto' | 'vertex' | 'edge' | 'face'
 export type CoordinateSpace = 'world' | 'local'
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'right'
 
@@ -106,6 +123,7 @@ export type ViewState = {
   transformMode: TransformMode
   space: CoordinateSpace
   gridSnap: boolean
+  selectionMode: SelectionMode
   snapTranslation: number
   snapRotation: number
   snapScale: number
@@ -167,7 +185,10 @@ export type ObjectSummary = {
   geometry: GeometryParams | null
   material: MaterialProps | null
   vertexCount: number
+  edgeCount: number
+  faceCount: number
   triangleCount: number
+  edited: boolean
 }
 
 export type SceneSummary = {
@@ -175,6 +196,8 @@ export type SceneSummary = {
   objectCount: number
   selectedIds: string[]
   primarySelection: string | null
+  selectionMode: SelectionMode
+  subSelection: (SubSelection & { label: string }) | null
   objects: ObjectSummary[]
   spatialRelationships: string[]
 }
@@ -183,6 +206,7 @@ export type SceneFile = {
   format: 'fynix.scene'
   version: 1
   selection: string[]
+  subSelection?: SubSelection | null
   objects: SceneObject[]
 }
 
@@ -216,7 +240,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.1.0'
+  version: '0.2.0'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -226,7 +250,7 @@ export const SCENE_FORMAT = 'fynix.scene' as const
 export const SCENE_VERSION = 1 as const
 
 export function createEmptyScene(): SceneState {
-  return { objects: {}, selection: [], nextIndex: 1 }
+  return { objects: {}, selection: [], subSelection: null, nextIndex: 1 }
 }
 
 export function createInitialView(): ViewState {
@@ -234,6 +258,7 @@ export function createInitialView(): ViewState {
     transformMode: 'translate',
     space: 'world',
     gridSnap: false,
+    selectionMode: 'object',
     snapTranslation: 0.5,
     snapRotation: 15,
     snapScale: 0.1,

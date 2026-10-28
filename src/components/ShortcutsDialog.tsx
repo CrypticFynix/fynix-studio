@@ -1,7 +1,14 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 
 const SHORTCUTS = [
-  ['W / E / R', 'Translate, rotate, scale'],
+  ['T / R / S', 'Translate, rotate, scale'],
+  ['1 / 2', 'Object mode / auto vertex, edge, face'],
+  ['3 / 4 / 5', 'Vertex, edge, face filters'],
+  ['E', 'Extrude the selected face'],
+  ['Middle drag', 'Orbit'],
+  ['Shift + middle drag', 'Pan'],
+  ['Right drag', 'Pan'],
+  ['Scroll', 'Zoom'],
   ['F', 'Frame the selection'],
   ['Delete', 'Delete the selection'],
   ['Ctrl/Cmd D', 'Duplicate'],

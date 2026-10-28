@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { roundTo } from './canonical.ts'
 import { localBounds } from './geometry.ts'
+import { meshBounds } from './mesh.ts'
 import { childrenOf } from './graph.ts'
 import type { Bounds, GeometryParams, SceneState, Transform, Vec3 } from './types.ts'
 
@@ -100,6 +101,9 @@ export function worldBounds(scene: SceneState, id: string, seen = new Set<string
     return makeBounds(point, point)
   }
   seen.add(id)
+  if (obj.kind === 'mesh' && obj.mesh) {
+    return transformBounds(meshBounds(obj.mesh), worldMatrix(scene, id))
+  }
   if (obj.kind === 'mesh' && obj.geometry) {
     return transformBounds(localBounds(obj.geometry), worldMatrix(scene, id))
   }

@@ -1,0 +1,532 @@
+import type { EditableMesh, GeometryParams, SubElementKind, Vec3 } from './types.ts'
+
+export type MeshEdge = {
+  index: number
+  a: number
+  b: number
+  faceIndices: number[]
+}
+
+export type SubElementHit = {
+  kind: SubElementKind
+  index: number
+  point: Vec3
+}
+
+const EPS = 1e-6
+
+export function meshEdges(mesh: EditableMesh): MeshEdge[] {
+  const map = new Map<string, { a: number; b: number; faceIndices: number[] }>()
+  mesh.faces.forEach((face, faceIndex) => {
+    for (let i = 0; i < face.length; i += 1) {
+      const a = face[i]
+      const b = face[(i + 1) % face.length]
+      const lo = Math.min(a, b)
+      const hi = Math.max(a, b)
+      const key = `${lo}:${hi}`
+      const existing = map.get(key)
+      if (existing) existing.faceIndices.push(faceIndex)
+      else map.set(key, { a: lo, b: hi, faceIndices: [faceIndex] })
+    }
+  })
+  return [...map.values()].map((edge, index) => ({ index, ...edge }))
+}
+
+export function meshTriangleCount(mesh: EditableMesh) {
+  return mesh.faces.reduce((sum, face) => sum + Math.max(0, face.length - 2), 0)
+}
+
+export function meshBounds(mesh: EditableMesh) {
+  let min = { x: Infinity, y: Infinity, z: Infinity }
+  let max = { x: -Infinity, y: -Infinity, z: -Infinity }
+  for (const position of mesh.positions) {
+    min = { x: Math.min(min.x, position.x), y: Math.min(min.y, position.y), z: Math.min(min.z, position.z) }
+    max = { x: Math.max(max.x, position.x), y: Math.max(max.y, position.y), z: Math.max(max.z, position.z) }
+  }
+  if (!Number.isFinite(min.x)) return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }
+  return { min, max }
+}
+
+export function faceNormal(mesh: EditableMesh, faceIndex: number): Vec3 {
+  const face = mesh.faces[faceIndex] ?? []
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let i = 0; i < face.length; i += 1) {
+    const current = mesh.positions[face[i]]
+    const next = mesh.positions[face[(i + 1) % face.length]]
+    if (!current || !next) continue
+    x += (current.y - next.y) * (current.z + next.z)
+    y += (current.z - next.z) * (current.x + next.x)
+    z += (current.x - next.x) * (current.y + next.y)
+  }
+  const length = Math.hypot(x, y, z) || 1
+  return { x: x / length, y: y / length, z: z / length }
+}
+
+export function faceCenter(mesh: EditableMesh, faceIndex: number): Vec3 {
+  return average(faceVertexIndices(mesh, faceIndex).map((index) => mesh.positions[index]))
+}
+
+export function elementCenter(mesh: EditableMesh, kind: SubElementKind, index: number): Vec3 {
+  return average(elementVertexIndices(mesh, kind, index).map((vertex) => mesh.positions[vertex]))
+}
+
+export function elementVertexIndices(mesh: EditableMesh, kind: SubElementKind, index: number): number[] {
+  if (kind === 'vertex') return mesh.positions[index] ? [index] : []
+  if (kind === 'edge') {
+    const edge = meshEdges(mesh)[index]
+    return edge ? [edge.a, edge.b] : []
+  }
+  return faceVertexIndices(mesh, index)
+}
+
+export function buildEditableMesh(geometry: GeometryParams): EditableMesh {
+  switch (geometry.type) {
+    case 'box':
+      return buildBox(geometry.width, geometry.height, geometry.depth, geometry.widthSegments, geometry.heightSegments, geometry.depthSegments)
+    case 'plane':
+      return buildPlane(geometry.width, geometry.height, geometry.widthSegments, geometry.heightSegments)
+    case 'sphere':
+      return buildSphere(geometry.radius, geometry.widthSegments, geometry.heightSegments)
+    case 'cylinder':
+      return buildCylinder(geometry.radiusTop, geometry.radiusBottom, geometry.height, geometry.radialSegments)
+    case 'cone':
+      return buildCylinder(0, geometry.radius, geometry.height, geometry.radialSegments)
+    case 'torus':
+      return buildTorus(geometry.radius, geometry.tube, geometry.radialSegments, geometry.tubularSegments)
+  }
+}
+
+export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: number): EditableMesh {
+  const face = mesh.faces[faceIndex]
+  if (!face || face.length < 3) throw new Error(`Face #${faceIndex} does not exist.`)
+  const normal = faceNormal(mesh, faceIndex)
+  const positions = mesh.positions.map((position) => ({ ...position }))
+  const cap = face.map((index) => {
+    const position = mesh.positions[index]
+    const next = positions.length
+    positions.push({
+      x: position.x + normal.x * distance,
+      y: position.y + normal.y * distance,
+      z: position.z + normal.z * distance,
+    })
+    return next
+  })
+  const faces = mesh.faces.map((loop) => [...loop])
+  faces[faceIndex] = cap
+  for (let i = 0; i < face.length; i += 1) {
+    const a = face[i]
+    const b = face[(i + 1) % face.length]
+    const a2 = cap[i]
+    const b2 = cap[(i + 1) % face.length]
+    faces.push([a, a2, b2, b])
+  }
+  return { positions, faces, edited: true }
+}
+
+export function transformSubElement(
+  mesh: EditableMesh,
+  kind: SubElementKind,
+  index: number,
+  change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
+): EditableMesh {
+  const indices = elementVertexIndices(mesh, kind, index)
+  if (indices.length === 0) throw new Error(`No ${kind} #${index} on this mesh.`)
+  const center = average(indices.map((vertex) => mesh.positions[vertex]))
+  const positions = mesh.positions.map((position) => ({ ...position }))
+  for (const vertex of indices) {
+    const current = positions[vertex]
+    let offset = { x: current.x - center.x, y: current.y - center.y, z: current.z - center.z }
+    if (change.scale) offset = { x: offset.x * change.scale.x, y: offset.y * change.scale.y, z: offset.z * change.scale.z }
+    if (change.rotate) offset = rotateEuler(offset, change.rotate)
+    const translate = change.translate ?? { x: 0, y: 0, z: 0 }
+    positions[vertex] = {
+      x: center.x + offset.x + translate.x,
+      y: center.y + offset.y + translate.y,
+      z: center.z + offset.z + translate.z,
+    }
+  }
+  return { positions, faces: mesh.faces.map((face) => [...face]), edited: true }
+}
+
+export function moveVertices(mesh: EditableMesh, updates: Array<{ index: number; position: Vec3 }>): EditableMesh {
+  const positions = mesh.positions.map((position) => ({ ...position }))
+  for (const update of updates) {
+    if (!positions[update.index]) throw new Error(`Vertex #${update.index} does not exist.`)
+    positions[update.index] = { ...update.position }
+  }
+  return { positions, faces: mesh.faces.map((face) => [...face]), edited: true }
+}
+
+export function pickSubElement(options: {
+  mesh: EditableMesh
+  localToWorld: (point: Vec3) => Vec3
+  worldToScreen: (point: Vec3) => { x: number; y: number }
+  rayOrigin: Vec3
+  rayDirection: Vec3
+  pointer: { x: number; y: number }
+  mode: 'auto' | 'vertex' | 'edge' | 'face'
+  vertexSlop?: number
+  edgeSlop?: number
+}): SubElementHit | null {
+  const vertexSlop = options.vertexSlop ?? 12
+  const edgeSlop = options.edgeSlop ?? 8
+  const faceHit = raycastMesh(options.mesh, options.localToWorld, options.rayOrigin, options.rayDirection)
+  if (options.mode === 'face') return faceHit ? { kind: 'face', index: faceHit.faceIndex, point: faceHit.point } : null
+
+  const vertices = options.mesh.positions.map((position, index) => ({
+    index,
+    screen: options.worldToScreen(options.localToWorld(position)),
+    world: options.localToWorld(position),
+  }))
+  const nearestVertex = (pool: number[]) => closestScreen(pool.map((index) => vertices[index]).filter(Boolean), options.pointer, vertexSlop)
+  const nearestEdge = (pool: MeshEdge[]) => {
+    let best: { index: number; distance: number; point: Vec3 } | null = null
+    for (const edge of pool) {
+      const a = vertices[edge.a]?.screen
+      const b = vertices[edge.b]?.screen
+      if (!a || !b) continue
+      const distance = distanceToSegment(options.pointer, a, b)
+      if (distance > edgeSlop) continue
+      if (!best || distance < best.distance) {
+        best = { index: edge.index, distance, point: average([options.mesh.positions[edge.a], options.mesh.positions[edge.b]]) }
+      }
+    }
+    return best
+  }
+
+  if (options.mode === 'vertex') {
+    const pool = faceHit ? faceVertexIndices(options.mesh, faceHit.faceIndex) : vertices.map((vertex) => vertex.index)
+    const hit = nearestVertex(pool) ?? nearestVertex(vertices.map((vertex) => vertex.index))
+    return hit ? { kind: 'vertex', index: hit.index, point: options.mesh.positions[hit.index] } : null
+  }
+  if (options.mode === 'edge') {
+    const edges = meshEdges(options.mesh)
+    const faceEdges = faceHit ? edges.filter((edge) => edge.faceIndices.includes(faceHit.faceIndex)) : edges
+    const hit = nearestEdge(faceEdges) ?? nearestEdge(edges)
+    return hit ? { kind: 'edge', index: hit.index, point: hit.point } : null
+  }
+
+  if (!faceHit) return null
+  const faceVertices = faceVertexIndices(options.mesh, faceHit.faceIndex)
+  const vertex = nearestVertex(faceVertices)
+  if (vertex) return { kind: 'vertex', index: vertex.index, point: options.mesh.positions[vertex.index] }
+  const edge = nearestEdge(meshEdges(options.mesh).filter((item) => item.faceIndices.includes(faceHit.faceIndex)))
+  if (edge) return { kind: 'edge', index: edge.index, point: edge.point }
+  return { kind: 'face', index: faceHit.faceIndex, point: faceHit.point }
+}
+
+export function meshToTriangles(mesh: EditableMesh): Array<[Vec3, Vec3, Vec3, Vec3]> {
+  const triangles: Array<[Vec3, Vec3, Vec3, Vec3]> = []
+  mesh.faces.forEach((face, faceIndex) => {
+    const normal = faceNormal(mesh, faceIndex)
+    for (let i = 1; i < face.length - 1; i += 1) {
+      const a = mesh.positions[face[0]]
+      const b = mesh.positions[face[i]]
+      const c = mesh.positions[face[i + 1]]
+      if (a && b && c) triangles.push([a, b, c, normal])
+    }
+  })
+  return triangles
+}
+
+function raycastMesh(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, origin: Vec3, direction: Vec3) {
+  let best: { faceIndex: number; t: number; point: Vec3 } | null = null
+  for (let faceIndex = 0; faceIndex < mesh.faces.length; faceIndex += 1) {
+    const face = mesh.faces[faceIndex]
+    for (let i = 1; i < face.length - 1; i += 1) {
+      const a = localToWorld(mesh.positions[face[0]])
+      const b = localToWorld(mesh.positions[face[i]])
+      const c = localToWorld(mesh.positions[face[i + 1]])
+      const t = rayTriangle(origin, direction, a, b, c)
+      if (t == null || t < EPS) continue
+      if (!best || t < best.t) {
+        best = {
+          faceIndex,
+          t,
+          point: {
+            x: origin.x + direction.x * t,
+            y: origin.y + direction.y * t,
+            z: origin.z + direction.z * t,
+          },
+        }
+      }
+    }
+  }
+  return best
+}
+
+function rayTriangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) {
+  const ab = sub(b, a)
+  const ac = sub(c, a)
+  const pvec = cross(direction, ac)
+  const det = dot(ab, pvec)
+  if (Math.abs(det) < EPS) return null
+  const inv = 1 / det
+  const tvec = sub(origin, a)
+  const u = dot(tvec, pvec) * inv
+  if (u < 0 || u > 1) return null
+  const qvec = cross(tvec, ab)
+  const v = dot(direction, qvec) * inv
+  if (v < 0 || u + v > 1) return null
+  const t = dot(ac, qvec) * inv
+  return t > EPS ? t : null
+}
+
+function buildBox(width: number, height: number, depth: number, widthSegments: number, heightSegments: number, depthSegments: number) {
+  const builder = createBuilder()
+  const ws = Math.max(1, widthSegments)
+  const hs = Math.max(1, heightSegments)
+  const ds = Math.max(1, depthSegments)
+  addGrid(builder, ws, hs, (u, v) => ({ x: -width / 2 + u * width, y: -height / 2 + v * height, z: depth / 2 }))
+  addGrid(builder, ws, hs, (u, v) => ({ x: width / 2 - u * width, y: -height / 2 + v * height, z: -depth / 2 }))
+  addGrid(builder, ds, hs, (u, v) => ({ x: width / 2, y: -height / 2 + v * height, z: depth / 2 - u * depth }))
+  addGrid(builder, ds, hs, (u, v) => ({ x: -width / 2, y: -height / 2 + v * height, z: -depth / 2 + u * depth }))
+  addGrid(builder, ws, ds, (u, v) => ({ x: -width / 2 + u * width, y: height / 2, z: -depth / 2 + v * depth }))
+  addGrid(builder, ws, ds, (u, v) => ({ x: -width / 2 + u * width, y: -height / 2, z: depth / 2 - v * depth }))
+  return orientOutward(builder.mesh(), () => ({ x: 0, y: 0, z: 0 }))
+}
+
+function buildPlane(width: number, height: number, widthSegments: number, heightSegments: number) {
+  const builder = createBuilder()
+  addGrid(builder, Math.max(1, widthSegments), Math.max(1, heightSegments), (u, v) => ({
+    x: -width / 2 + u * width,
+    y: -height / 2 + v * height,
+    z: 0,
+  }))
+  return builder.mesh()
+}
+
+function buildSphere(radius: number, widthSegments: number, heightSegments: number) {
+  const ws = Math.max(3, widthSegments)
+  const hs = Math.max(2, heightSegments)
+  const positions: Vec3[] = [{ x: 0, y: -radius, z: 0 }]
+  const rings: number[][] = []
+  for (let y = 1; y < hs; y += 1) {
+    const phi = (y / hs) * Math.PI
+    const ring: number[] = []
+    for (let x = 0; x < ws; x += 1) {
+      const theta = (x / ws) * Math.PI * 2
+      ring.push(positions.length)
+      positions.push({
+        x: Math.cos(theta) * Math.sin(phi) * radius,
+        y: -Math.cos(phi) * radius,
+        z: Math.sin(theta) * Math.sin(phi) * radius,
+      })
+    }
+    rings.push(ring)
+  }
+  const north = positions.length
+  positions.push({ x: 0, y: radius, z: 0 })
+  const faces: number[][] = []
+  for (let x = 0; x < ws; x += 1) faces.push([0, rings[0][(x + 1) % ws], rings[0][x]])
+  for (let y = 0; y < rings.length - 1; y += 1) {
+    for (let x = 0; x < ws; x += 1) {
+      const x2 = (x + 1) % ws
+      faces.push([rings[y][x], rings[y][x2], rings[y + 1][x2], rings[y + 1][x]])
+    }
+  }
+  const last = rings[rings.length - 1]
+  for (let x = 0; x < ws; x += 1) faces.push([north, last[x], last[(x + 1) % ws]])
+  return orientOutward({ positions, faces, edited: false }, () => ({ x: 0, y: 0, z: 0 }))
+}
+
+function buildCylinder(radiusTop: number, radiusBottom: number, height: number, radialSegments: number) {
+  const count = Math.max(3, radialSegments)
+  const positions: Vec3[] = []
+  const bottom: number[] = []
+  for (let i = 0; i < count; i += 1) {
+    const angle = (i / count) * Math.PI * 2
+    bottom.push(positions.length)
+    positions.push({ x: Math.cos(angle) * radiusBottom, y: -height / 2, z: Math.sin(angle) * radiusBottom })
+  }
+  let top: number[]
+  if (radiusTop < 1e-5) {
+    const apex = positions.length
+    positions.push({ x: 0, y: height / 2, z: 0 })
+    top = Array.from({ length: count }, () => apex)
+  } else {
+    top = []
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / count) * Math.PI * 2
+      top.push(positions.length)
+      positions.push({ x: Math.cos(angle) * radiusTop, y: height / 2, z: Math.sin(angle) * radiusTop })
+    }
+  }
+  const faces: number[][] = []
+  for (let i = 0; i < count; i += 1) {
+    const j = (i + 1) % count
+    faces.push(top[i] === top[j] ? [bottom[i], bottom[j], top[i]] : [bottom[i], bottom[j], top[j], top[i]])
+  }
+  if (radiusTop >= 1e-5) faces.push([...top])
+  if (radiusBottom >= 1e-5) faces.push([...bottom])
+  return orientOutward({ positions, faces, edited: false }, () => ({ x: 0, y: 0, z: 0 }))
+}
+
+function buildTorus(radius: number, tube: number, radialSegments: number, tubularSegments: number) {
+  const radial = Math.max(3, radialSegments)
+  const tubular = Math.max(3, tubularSegments)
+  const positions: Vec3[] = []
+  for (let iy = 0; iy < radial; iy += 1) {
+    const v = (iy / radial) * Math.PI * 2
+    for (let ix = 0; ix < tubular; ix += 1) {
+      const u = (ix / tubular) * Math.PI * 2
+      const cx = Math.cos(v) * tube
+      positions.push({
+        x: (radius + cx) * Math.cos(u),
+        y: Math.sin(v) * tube,
+        z: (radius + cx) * Math.sin(u),
+      })
+    }
+  }
+  const index = (ix: number, iy: number) => (iy % radial) * tubular + (ix % tubular)
+  const faces: number[][] = []
+  for (let iy = 0; iy < radial; iy += 1) {
+    for (let ix = 0; ix < tubular; ix += 1) {
+      faces.push([index(ix, iy), index(ix + 1, iy), index(ix + 1, iy + 1), index(ix, iy + 1)])
+    }
+  }
+  return orientOutward({ positions, faces, edited: false }, (center) => {
+    const length = Math.hypot(center.x, center.z) || 1
+    return { x: (center.x / length) * radius, y: 0, z: (center.z / length) * radius }
+  })
+}
+
+function createBuilder() {
+  const positions: Vec3[] = []
+  const lookup = new Map<string, number>()
+  const faces: number[][] = []
+  return {
+    add(point: Vec3) {
+      const key = `${point.x.toFixed(5)},${point.y.toFixed(5)},${point.z.toFixed(5)}`
+      const existing = lookup.get(key)
+      if (existing != null) return existing
+      const index = positions.length
+      positions.push(point)
+      lookup.set(key, index)
+      return index
+    },
+    face(loop: number[]) {
+      faces.push(loop)
+    },
+    mesh(): EditableMesh {
+      return { positions, faces, edited: false }
+    },
+  }
+}
+
+function addGrid(
+  builder: ReturnType<typeof createBuilder>,
+  segU: number,
+  segV: number,
+  point: (u: number, v: number) => Vec3,
+) {
+  const ids: number[][] = []
+  for (let v = 0; v <= segV; v += 1) {
+    const row: number[] = []
+    for (let u = 0; u <= segU; u += 1) row.push(builder.add(point(u / segU, v / segV)))
+    ids.push(row)
+  }
+  for (let v = 0; v < segV; v += 1) {
+    for (let u = 0; u < segU; u += 1) {
+      builder.face([ids[v][u], ids[v][u + 1], ids[v + 1][u + 1], ids[v + 1][u]])
+    }
+  }
+}
+
+function orientOutward(mesh: EditableMesh, reference: (center: Vec3) => Vec3) {
+  const faces = mesh.faces.map((face) => {
+    const center = average(face.map((index) => mesh.positions[index]))
+    const normal = polygonNormal(face.map((index) => mesh.positions[index]))
+    const ref = reference(center)
+    const outward = dot(normal, { x: center.x - ref.x, y: center.y - ref.y, z: center.z - ref.z })
+    return outward < -EPS ? [...face].reverse() : [...face]
+  })
+  return { positions: mesh.positions, faces, edited: false }
+}
+
+function faceVertexIndices(mesh: EditableMesh, faceIndex: number) {
+  return [...new Set(mesh.faces[faceIndex] ?? [])]
+}
+
+function polygonNormal(loop: Vec3[]): Vec3 {
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let i = 0; i < loop.length; i += 1) {
+    const current = loop[i]
+    const next = loop[(i + 1) % loop.length]
+    x += (current.y - next.y) * (current.z + next.z)
+    y += (current.z - next.z) * (current.x + next.x)
+    z += (current.x - next.x) * (current.y + next.y)
+  }
+  const length = Math.hypot(x, y, z) || 1
+  return { x: x / length, y: y / length, z: z / length }
+}
+
+function closestScreen(points: Array<{ index: number; screen: { x: number; y: number } }>, pointer: { x: number; y: number }, slop: number) {
+  let best: { index: number; distance: number } | null = null
+  for (const point of points) {
+    const distance = Math.hypot(point.screen.x - pointer.x, point.screen.y - pointer.y)
+    if (distance > slop) continue
+    if (!best || distance < best.distance) best = { index: point.index, distance }
+  }
+  return best
+}
+
+function distanceToSegment(point: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) {
+  const abx = b.x - a.x
+  const aby = b.y - a.y
+  const length = abx * abx + aby * aby
+  const t = length < EPS ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * abx + (point.y - a.y) * aby) / length))
+  return Math.hypot(point.x - (a.x + abx * t), point.y - (a.y + aby * t))
+}
+
+function rotateEuler(point: Vec3, degrees: Vec3): Vec3 {
+  const x = (degrees.x * Math.PI) / 180
+  const y = (degrees.y * Math.PI) / 180
+  const z = (degrees.z * Math.PI) / 180
+  let px = point.x
+  let py = point.y
+  let pz = point.z
+  const cy = Math.cos(x)
+  const sy = Math.sin(x)
+  const y1 = py * cy - pz * sy
+  const z1 = py * sy + pz * cy
+  py = y1
+  pz = z1
+  const cz = Math.cos(y)
+  const sz = Math.sin(y)
+  const x2 = px * cz + pz * sz
+  const z2 = -px * sz + pz * cz
+  px = x2
+  pz = z2
+  const cx = Math.cos(z)
+  const sx = Math.sin(z)
+  const x3 = px * cx - py * sx
+  const y3 = px * sx + py * cx
+  return { x: x3, y: y3, z: pz }
+}
+
+function average(points: Array<Vec3 | undefined>): Vec3 {
+  const live = points.filter((point): point is Vec3 => Boolean(point))
+  if (live.length === 0) return { x: 0, y: 0, z: 0 }
+  return {
+    x: live.reduce((sum, point) => sum + point.x, 0) / live.length,
+    y: live.reduce((sum, point) => sum + point.y, 0) / live.length,
+    z: live.reduce((sum, point) => sum + point.z, 0) / live.length,
+  }
+}
+
+function sub(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+function dot(a: Vec3, b: Vec3) {
+  return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
