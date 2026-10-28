@@ -3,6 +3,7 @@ import { createAiApi } from '../src/core/api.ts'
 import { CommandEngine } from '../src/core/engine.ts'
 import {
   buildEditableMesh,
+  extrudeFace,
   faceNormal,
   meshEdges,
   pickSubElement,
@@ -72,6 +73,49 @@ describe('editable mesh topology', () => {
     const ends = meshEdges(mesh)[edge?.index ?? -1]
     const ys = [mesh.positions[ends.a].y, mesh.positions[ends.b].y]
     expect(ys.every((value) => Math.abs(value - 0.5) < 1e-4)).toBe(true)
+  })
+
+  it('points every extruded side wall outward from the original face', () => {
+    const mesh = buildEditableMesh(defaultGeometry('box'))
+    const front = mesh.faces.findIndex((_, index) => faceNormal(mesh, index).z > 0.9)
+    const center = mesh.faces[front].reduce(
+      (sum, vertex) => ({
+        x: sum.x + mesh.positions[vertex].x / mesh.faces[front].length,
+        y: sum.y + mesh.positions[vertex].y / mesh.faces[front].length,
+        z: sum.z + mesh.positions[vertex].z / mesh.faces[front].length,
+      }),
+      { x: 0, y: 0, z: 0 },
+    )
+    const extruded = extrudeFace(mesh, front, 0.5)
+    expect(extruded.faces.length).toBe(mesh.faces.length + mesh.faces[front].length)
+    for (let index = mesh.faces.length; index < extruded.faces.length; index += 1) {
+      const normal = faceNormal(extruded, index)
+      const base = extruded.faces[index].filter((vertex) => vertex < mesh.positions.length)
+      const midpoint = base.reduce(
+        (sum, vertex) => ({
+          x: sum.x + extruded.positions[vertex].x / base.length,
+          y: sum.y + extruded.positions[vertex].y / base.length,
+          z: sum.z + extruded.positions[vertex].z / base.length,
+        }),
+        { x: 0, y: 0, z: 0 },
+      )
+      const outward = { x: midpoint.x - center.x, y: midpoint.y - center.y, z: midpoint.z - center.z }
+      const dot = normal.x * outward.x + normal.y * outward.y + normal.z * outward.z
+      expect(dot).toBeGreaterThan(0)
+    }
+  })
+
+  it('keeps the vertex or edge selected after a move', () => {
+    const engine = new CommandEngine()
+    engine.execute('create_primitive', { type: 'box', id: 'cube_1', transform: { position: { x: 0, y: 0, z: 0 } } })
+    engine.execute('select_sub_element', { id: 'cube_1', kind: 'vertex', index: 3 })
+    engine.execute('move_vertex', { id: 'cube_1', index: 3, delta: { x: 0, y: 0.2, z: 0 } })
+    expect(engine.getScene().subSelection).toEqual({ objectId: 'cube_1', kind: 'vertex', index: 3 })
+    engine.execute('transform_sub_element', { id: 'cube_1', kind: 'vertex', index: 3, translate: { x: 0.1, y: 0, z: 0 } })
+    expect(engine.getScene().subSelection).toEqual({ objectId: 'cube_1', kind: 'vertex', index: 3 })
+    engine.execute('select_sub_element', { id: 'cube_1', kind: 'edge', index: 2 })
+    engine.execute('move_edge', { id: 'cube_1', index: 2, delta: { x: 0, y: 0, z: 0.15 } })
+    expect(engine.getScene().subSelection).toEqual({ objectId: 'cube_1', kind: 'edge', index: 2 })
   })
 
   it('moves a vertex and restores it', () => {

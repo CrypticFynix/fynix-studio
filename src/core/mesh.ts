@@ -120,7 +120,7 @@ export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: num
     const b = face[(i + 1) % face.length]
     const a2 = cap[i]
     const b2 = cap[(i + 1) % face.length]
-    faces.push([a, a2, b2, b])
+    faces.push([a, b, b2, a2])
   }
   return { positions, faces, edited: true }
 }

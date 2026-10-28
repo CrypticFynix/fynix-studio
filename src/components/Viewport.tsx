@@ -13,7 +13,20 @@ import { setMeshPreview, useMeshPreview } from '../lib/meshPreview.ts'
 import { getNode, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
 
-const skipSelectionClear = { current: false }
+const gizmoGuard = { active: false, until: 0 }
+
+function gizmoBlocksPicking() {
+  return gizmoGuard.active || performance.now() < gizmoGuard.until
+}
+
+function armGizmo() {
+  gizmoGuard.active = true
+}
+
+function releaseGizmo() {
+  gizmoGuard.active = false
+  gizmoGuard.until = performance.now() + 250
+}
 
 export function Viewport() {
   const snap = useEngine()
@@ -34,10 +47,7 @@ export function Viewport() {
         camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.05, far: 200 }}
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
-          if (skipSelectionClear.current) {
-            skipSelectionClear.current = false
-            return
-          }
+          if (gizmoBlocksPicking()) return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -102,7 +112,7 @@ export function Viewport() {
           mouseButtons={{
             LEFT: -1 as THREE.MOUSE,
             MIDDLE: THREE.MOUSE.ROTATE,
-            RIGHT: THREE.MOUSE.PAN,
+            RIGHT: null as unknown as THREE.MOUSE,
           }}
         />
         <CameraRig />
@@ -133,7 +143,7 @@ export function Viewport() {
             {summary.objectCount} objects · {vertices.toLocaleString()} verts · {triangles.toLocaleString()} tris
             {primaryObject ? ` · ${primaryObject.name}` : ''}
           </div>
-          <div className="text-[10px] tracking-wide text-[#9aa6b8]">Middle orbit · Shift+middle pan · Right pan · Scroll zoom</div>
+          <div className="text-[10px] tracking-wide text-[#9aa6b8]">Middle orbit · Shift+middle pan · Scroll zoom</div>
         </div>
       </div>
     </div>
@@ -199,8 +209,13 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           geometry={geometry}
           castShadow
           receiveShadow
+          onPointerUp={(event) => {
+            if (!gizmoBlocksPicking()) return
+            event.stopPropagation()
+          }}
           onClick={(event) => {
             event.stopPropagation()
+            if (gizmoBlocksPicking()) return
             if (snap.view.selectionMode === 'object') {
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
@@ -457,7 +472,7 @@ function SubGizmo() {
       rotationSnap={snapOn ? THREE.MathUtils.degToRad(snap.view.snapRotation) : null}
       scaleSnap={snapOn ? snap.view.snapScale : null}
       onMouseDown={() => {
-        skipSelectionClear.current = true
+        armGizmo()
         setDragging(sub.objectId, true)
         drag.current = { position: helper.position.clone(), quaternion: helper.quaternion.clone(), scale: helper.scale.clone() }
       }}
@@ -471,9 +486,7 @@ function SubGizmo() {
         const start = drag.current
         const mesh = object.mesh
         setDragging(sub.objectId, false)
-        window.setTimeout(() => {
-          skipSelectionClear.current = false
-        }, 0)
+        releaseGizmo()
         if (!start || !mesh || !sub) {
           setMeshPreview(null)
           return
@@ -541,7 +554,7 @@ function Gizmo() {
       rotationSnap={snapOn ? THREE.MathUtils.degToRad(snap.view.snapRotation) : null}
       scaleSnap={snapOn ? snap.view.snapScale : null}
       onMouseDown={() => {
-        skipSelectionClear.current = true
+        armGizmo()
         setDragging(primary, true)
         dragStart.current = readTransform(target)
       }}
@@ -549,9 +562,7 @@ function Gizmo() {
         const next = readTransform(target)
         const start = dragStart.current
         setDragging(primary, false)
-        window.setTimeout(() => {
-          skipSelectionClear.current = false
-        }, 0)
+        releaseGizmo()
         if (start && !sameTransform(start, next)) {
           engine.execute('set_transform', { id: primary, position: next.position, rotation: next.rotation, scale: next.scale }, { source: 'human' })
         }

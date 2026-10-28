@@ -7,7 +7,6 @@ const SHORTCUTS = [
   ['E', 'Extrude the selected face'],
   ['Middle drag', 'Orbit'],
   ['Shift + middle drag', 'Pan'],
-  ['Right drag', 'Pan'],
   ['Scroll', 'Zoom'],
   ['F', 'Frame the selection'],
   ['Delete', 'Delete the selection'],
