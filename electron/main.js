@@ -15,7 +15,7 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#10141b',
-    title: 'Tandem',
+    title: 'Fynix Studio',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

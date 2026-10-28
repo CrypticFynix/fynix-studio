@@ -7,7 +7,7 @@ import type { MaterialProps, SceneObject, SceneState } from './types.ts'
 export function sceneToObj(scene: SceneState): string {
   const root = buildThreeTree(scene)
   root.updateMatrixWorld(true)
-  const lines = ['# Tandem 0.1', '# units: meters']
+  const lines = ['# Fynix Studio 0.1', '# units: meters']
   let offset = 0
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
@@ -38,7 +38,7 @@ export function sceneToObj(scene: SceneState): string {
 export function sceneToStl(scene: SceneState): string {
   const root = buildThreeTree(scene)
   root.updateMatrixWorld(true)
-  const lines = ['solid tandem']
+  const lines = ['solid FynixStudio']
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || !mesh.geometry) return
@@ -65,7 +65,7 @@ export function sceneToStl(scene: SceneState): string {
     }
     geometry.dispose()
   })
-  lines.push('endsolid tandem')
+  lines.push('endsolid FynixStudio')
   disposeThreeTree(root)
   return `${lines.join('\n')}\n`
 }
@@ -122,9 +122,9 @@ export function sceneToGltf(scene: SceneState): string {
   const roots = objects.filter((obj) => obj.parentId == null).map((obj) => nodeIndex.get(obj.id) ?? 0)
   const bytes = concat(bin)
   const gltf = {
-    asset: { version: '2.0', generator: 'Tandem 0.1' },
+    asset: { version: '2.0', generator: 'Fynix Studio 0.1' },
     scene: 0,
-    scenes: [{ name: 'Tandem', nodes: roots }],
+    scenes: [{ name: 'Fynix Studio', nodes: roots }],
     nodes,
     meshes,
     materials,

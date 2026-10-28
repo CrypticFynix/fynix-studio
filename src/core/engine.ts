@@ -47,7 +47,7 @@ export type BatchOptions = ExecuteOptions & {
 }
 
 const PROTOCOL: ProtocolInfo = {
-  name: 'tandem',
+  name: 'fynix-studio',
   version: '0.1.0',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {

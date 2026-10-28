@@ -15,7 +15,8 @@ type BridgeMessage = {
 declare global {
   interface Window {
     aiModeler?: AiModelerApi
-    tandemDesktop?: { isDesktop: boolean; bridgeUrl?: string }
+    fynixStudio?: AiModelerApi
+    fynixDesktop?: { isDesktop: boolean; bridgeUrl?: string }
   }
 }
 
@@ -25,12 +26,13 @@ export function installAiBridge(commandEngine: CommandEngine) {
   if (installed || typeof window === 'undefined') return
   installed = true
   window.aiModeler = createAiApi(commandEngine)
+  window.fynixStudio = window.aiModeler
   let socket: WebSocket | null = null
   let stopped = false
 
   const connect = () => {
     if (stopped) return
-    const desktop = window.tandemDesktop
+    const desktop = window.fynixDesktop
     const url = desktop?.bridgeUrl && location.protocol === 'file:'
       ? desktop.bridgeUrl
       : `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ai-bridge`

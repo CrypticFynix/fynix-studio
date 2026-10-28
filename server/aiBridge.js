@@ -21,7 +21,7 @@ export function createBridgeHub() {
 
   function request(payload, timeout = 8000) {
     if (!hasHost()) {
-      return Promise.reject(Object.assign(new Error('Tandem viewport is not connected. Open the app and try again.'), { status: 503 }))
+      return Promise.reject(Object.assign(new Error('Fynix Studio viewport is not connected. Open the app and try again.'), { status: 503 }))
     }
     const id = ++seq
     return new Promise((resolve, reject) => {
@@ -122,7 +122,7 @@ export async function handleAiHttp(hub, request, response) {
   const pathname = normalizePath(request.url || '/')
   try {
     if (request.method === 'GET' && pathname === '/health') {
-      sendJson(response, 200, { ok: true, hostConnected: hub.hasHost(), service: 'tandem-ai-bridge' })
+      sendJson(response, 200, { ok: true, hostConnected: hub.hasHost(), service: 'fynix-studio-ai-bridge' })
       return true
     }
     if (request.method === 'POST' && pathname === '/llm') {

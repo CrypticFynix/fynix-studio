@@ -30,7 +30,7 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
           ))}
         </ul>
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-          The gizmo, these keys, and <code>window.aiModeler.executeCommand</code> all write the same undoable history.
+          The gizmo, these keys, and <code>window.aiModeler.executeCommand</code> (also <code>window.fynixStudio</code>) all write the same undoable history.
         </p>
       </DialogContent>
     </Dialog>

@@ -28,7 +28,7 @@ export function buildStandardMaterial(material: MaterialProps) {
 
 export function buildThreeTree(scene: SceneState): THREE.Group {
   const root = new THREE.Group()
-  root.name = 'Tandem'
+  root.name = 'Fynix Studio'
   const nodes = new Map<string, THREE.Group>()
   const objects = Object.values(scene.objects).sort((a, b) => a.createdIndex - b.createdIndex)
   for (const obj of objects) {

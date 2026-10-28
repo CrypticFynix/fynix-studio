@@ -24,7 +24,7 @@ export default function App() {
   const primaryName = primary ? snap.scene.objects[primary]?.name : null
 
   useEffect(() => {
-    document.title = primaryName ? `Tandem — ${primaryName}` : 'Tandem'
+    document.title = primaryName ? `Fynix Studio — ${primaryName}` : 'Fynix Studio'
   }, [primaryName])
 
   useEffect(() => {

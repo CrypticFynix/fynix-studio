@@ -84,8 +84,8 @@ export function Toolbar({
           <rect x="13" y="5" width="16" height="16" rx="3.5" fill="#e3a15a" />
         </svg>
         <div className="leading-tight">
-          <div className="text-[15px] font-semibold tracking-tight">Tandem</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">Studio 0.1</div>
+          <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.1</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />

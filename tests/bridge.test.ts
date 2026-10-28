@@ -4,7 +4,7 @@ import { createBridgeHub, startBridgeServer } from '../server/aiBridge.js'
 describe('ai bridge', () => {
   it('rejects commands until a viewport host connects', async () => {
     const hub = createBridgeHub()
-    await expect(hub.request({ op: 'scene' })).rejects.toThrow(/not connected/)
+    await expect(hub.request({ op: 'scene' })).rejects.toThrow(/Fynix Studio viewport is not connected/)
   })
 
   it('forwards a command to the host and returns its result', async () => {

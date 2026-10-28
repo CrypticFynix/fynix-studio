@@ -180,7 +180,7 @@ export type SceneSummary = {
 }
 
 export type SceneFile = {
-  format: 'tandem.scene'
+  format: 'fynix.scene'
   version: 1
   selection: string[]
   objects: SceneObject[]
@@ -215,14 +215,14 @@ export type BatchResult = {
 }
 
 export type ProtocolInfo = {
-  name: 'tandem'
+  name: 'fynix-studio'
   version: '0.1.0'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
 }
 
-export const SCENE_FORMAT = 'tandem.scene' as const
+export const SCENE_FORMAT = 'fynix.scene' as const
 export const SCENE_VERSION = 1 as const
 
 export function createEmptyScene(): SceneState {

@@ -1,6 +1,6 @@
-# Tandem
+# Fynix Studio
 
-Tandem is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
+Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
 Version 0.1 ships the modeling kernel, a semantic scene graph, and a studio layout you can run in the browser or in Electron.
 
@@ -45,7 +45,7 @@ Every mutation goes through `executeCommand(name, args)`.
 
 ```js
 window.aiModeler.getSceneSummary()
-window.aiModeler.getToolsSchema()
+window.fynixStudio.getToolsSchema()
 window.aiModeler.executeCommand('create_primitive', { type: 'box', name: 'Crate' })
 window.aiModeler.executeBatch([
   { name: 'create_primitive', args: { type: 'sphere' } },
@@ -54,6 +54,8 @@ window.aiModeler.executeBatch([
 window.aiModeler.undo()
 window.aiModeler.redo()
 ```
+
+`window.fynixStudio` is the same object as `window.aiModeler`.
 
 With the app open, the same calls are available over HTTP on the dev server:
 

@@ -3,7 +3,7 @@ import { attachUpgrade, createBridgeHub, handleAiHttp } from './aiBridge.js'
 
 export function aiBridgePlugin(): Plugin {
   return {
-    name: 'tandem-ai-bridge',
+    name: 'fynix-studio-ai-bridge',
     configureServer(server) {
       const hub = createBridgeHub()
       if (server.httpServer) attachUpgrade(server.httpServer, hub)

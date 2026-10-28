@@ -690,14 +690,14 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'export_scene_json',
     undoable: false,
-    description: 'Return the semantic scene file (format tandem.scene, version 1) as JSON. This is the round-trip format for import_scene_json. It contains hierarchy, transforms, geometry parameters, and materials — not raw vertex buffers.',
+    description: 'Return the semantic scene file (format fynix.scene, version 1) as JSON. This is the round-trip format for import_scene_json. It contains hierarchy, transforms, geometry parameters, and materials — not raw vertex buffers.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: { filename: 'tandem.scene.json', mime: 'application/json', text: sceneToJson(state.scene), scene: toSceneFile(state.scene) }, label: 'Export JSON' }),
+    run: (state) => ({ data: { filename: 'fynix-studio.scene.json', mime: 'application/json', text: sceneToJson(state.scene), scene: toSceneFile(state.scene) }, label: 'Export JSON' }),
   },
   {
     name: 'import_scene_json',
     undoable: true,
-    description: 'Load a tandem.scene JSON document. mode "replace" (default) swaps the scene. mode "merge" adds objects and renames ids that collide.',
+    description: 'Load a fynix.scene JSON document. mode "replace" (default) swaps the scene. mode "merge" adds objects and renames ids that collide.',
     inputSchema: { type: 'object', required: ['json'], properties: { json: { description: 'A JSON string or scene object.' }, mode: { type: 'string', enum: ['replace', 'merge'] } } },
     run: (state, args) => {
       const incoming = sceneFromUnknown(args.json)
@@ -773,21 +773,21 @@ export const COMMANDS: CommandDef[] = [
     undoable: false,
     description: 'Bake the scene to Wavefront OBJ text with world-space vertices. data.text is the file contents.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: { filename: 'tandem.obj', mime: 'text/plain', text: sceneToObj(state.scene) }, label: 'Export OBJ' }),
+    run: (state) => ({ data: { filename: 'fynix-studio.obj', mime: 'text/plain', text: sceneToObj(state.scene) }, label: 'Export OBJ' }),
   },
   {
     name: 'export_stl',
     undoable: false,
     description: 'Bake the scene to ASCII STL. data.text is the file contents.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: { filename: 'tandem.stl', mime: 'model/stl', text: sceneToStl(state.scene) }, label: 'Export STL' }),
+    run: (state) => ({ data: { filename: 'fynix-studio.stl', mime: 'model/stl', text: sceneToStl(state.scene) }, label: 'Export STL' }),
   },
   {
     name: 'export_gltf',
     undoable: false,
     description: 'Export a glTF 2.0 JSON document with an embedded buffer. Hierarchy and PBR materials are preserved. data.text is the file contents.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: { filename: 'tandem.gltf', mime: 'model/gltf+json', text: sceneToGltf(state.scene) }, label: 'Export glTF' }),
+    run: (state) => ({ data: { filename: 'fynix-studio.gltf', mime: 'model/gltf+json', text: sceneToGltf(state.scene) }, label: 'Export glTF' }),
   },
   {
     name: 'set_transform_mode',

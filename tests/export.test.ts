@@ -14,7 +14,7 @@ describe('mesh export', () => {
     const gltfText = (gltf.data as { text: string }).text
     expect(objText).toContain('o Crate')
     expect(objText).toContain('\nv ')
-    expect(stlText.startsWith('solid tandem')).toBe(true)
+    expect(stlText.startsWith('solid FynixStudio')).toBe(true)
     expect(stlText).toContain('facet normal')
     const document = JSON.parse(gltfText) as { asset: { version: string }; meshes: unknown[]; buffers: Array<{ uri: string }> }
     expect(document.asset.version).toBe('2.0')

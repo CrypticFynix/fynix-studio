@@ -17,7 +17,7 @@ const EXAMPLES = [
   'color selected gold',
 ]
 
-const LLM_KEY = 'tandem.llm'
+const LLM_KEY = 'fynix-studio.llm'
 const LLM_DEFAULTS: LlmSettings = { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' }
 
 function loadLlmSettings(): LlmSettings {
@@ -83,7 +83,7 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
             messages: [
               {
                 role: 'system',
-                content: `You edit the Tandem 3D scene by calling tools. Units are meters. Rotations are degrees. Y is up and +Z faces the default camera. Prefer ids from the scene summary. Use place_on_ground and stack_on instead of guessing heights. Scene:\n${JSON.stringify(engine.getSceneSummary())}`,
+                content: `You edit the Fynix Studio 3D scene by calling tools. Units are meters. Rotations are degrees. Y is up and +Z faces the default camera. Prefer ids from the scene summary. Use place_on_ground and stack_on instead of guessing heights. Scene:\n${JSON.stringify(engine.getSceneSummary())}`,
               },
               ...conversation,
             ],
