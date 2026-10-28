@@ -20,7 +20,7 @@ export function Inspector() {
   const described = summary.objects.find((item) => item.id === primaryId)
 
   return (
-    <aside className="flex min-h-0 w-[300px] shrink-0 flex-col border-l border-border bg-[#141820]">
+    <aside className="flex h-full min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l border-border bg-[#141820]">
       <div className="px-3 pt-3 pb-2">
         <div className="text-sm font-medium">Inspector</div>
         <div className="text-[11px] text-muted-foreground">
@@ -33,7 +33,7 @@ export function Inspector() {
             Select something in the viewport or the outliner. Its position, parametric dimensions, and the bounds an agent sees show up here.
           </p>
         ) : (
-          <div className="space-y-5 px-3 pb-6">
+          <div className="space-y-2 px-3 pb-3">
             <div>
               <NameField id={object.id} name={object.name} disabled={object.locked} />
               <button
@@ -46,7 +46,7 @@ export function Inspector() {
               </button>
             </div>
             {object.locked && <p className="rounded-md bg-secondary px-2 py-1.5 text-xs text-muted-foreground">Locked. Unlock it in the outliner to edit.</p>}
-            <Section title="Transform">
+            <Section title="Local transform">
               <Vec3Fields
                 label="Position"
                 value={object.transform.position}
@@ -83,21 +83,22 @@ export function Inspector() {
             </Section>
             {object.kind === 'mesh' && object.geometry && (
               <Section title="Geometry">
-                <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1">
                   {GEOMETRY_FIELDS[object.geometry.type].map((field) => {
                     const record = object.geometry as unknown as Record<string, number>
                     return (
-                      <NumericField
-                        key={field.key}
-                        label={field.label}
-                        value={record[field.key] ?? 0}
-                        step={field.step}
-                        min={field.min}
-                        max={field.max}
-                        disabled={object.locked}
-                        wide
-                        onCommit={(value) => engine.execute('set_geometry_params', { id: object.id, [field.key]: field.integer ? Math.round(value) : value }, { source: 'human', coalesceKey: `geo:${object.id}:${field.key}` })}
-                      />
+                      <div key={field.key} className="min-w-0">
+                        <div className="truncate text-[10px] text-muted-foreground">{field.label}</div>
+                        <NumericField
+                          label="·"
+                          value={record[field.key] ?? 0}
+                          step={field.step}
+                          min={field.min}
+                          max={field.max}
+                          disabled={object.locked}
+                          onCommit={(value) => engine.execute('set_geometry_params', { id: object.id, [field.key]: field.integer ? Math.round(value) : value }, { source: 'human', coalesceKey: `geo:${object.id}:${field.key}` })}
+                        />
+                      </div>
                     )
                   })}
                 </div>

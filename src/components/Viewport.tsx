@@ -22,11 +22,11 @@ export function Viewport() {
   const primaryObject = summary.objects.find((object) => object.id === primary)
 
   return (
-    <div className="relative min-w-0 flex-1">
+    <div className="relative h-full min-h-0 min-w-0 flex-1">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,#2a3548_0%,#151a23_46%,#0c0f14_100%)]" />
       <Canvas
         className="absolute inset-0"
-        shadows
+        shadows={{ type: THREE.PCFShadowMap }}
         dpr={[1, 1.75]}
         camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.05, far: 200 }}
         gl={{ antialias: true, alpha: true }}

@@ -107,10 +107,10 @@ export default function App() {
           onToggleRight={() => setRightOpen((open) => !open)}
           onShowShortcuts={() => setShortcutsOpen(true)}
         />
-        <div className="relative flex min-h-0 flex-1">
-          <Outliner className={cn(compact && 'absolute top-0 bottom-0 left-0 z-30 shadow-2xl', compact && !leftOpen && 'hidden')} />
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <Outliner className={cn('h-full overflow-hidden', compact && 'absolute top-0 bottom-0 left-0 z-30 shadow-2xl', compact && !leftOpen && 'hidden')} />
           <Viewport />
-          <div className={cn(compact && 'absolute top-0 right-0 bottom-0 z-30 shadow-2xl', compact && !rightOpen && 'hidden')}>
+          <div className={cn('flex h-full min-h-0', compact && 'absolute top-0 right-0 bottom-0 z-30 shadow-2xl', compact && !rightOpen && 'hidden')}>
             <Inspector />
           </div>
           {showError && (
