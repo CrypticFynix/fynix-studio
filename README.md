@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.6.3 colors a selected vertex or edge with a blue marker the same size as the black edit markers, keeps move, rotate, and scale on their axis handles, and enlarges the corner view axes. The stage still starts empty.
+Version 0.7.0 draws on axis planes and object faces, centers new shapes on the camera focus, and keeps the corner axes in continuous sync with the view. The stage still starts empty.
 
 ## Run it
 
@@ -31,6 +31,7 @@ npm run build
 - Add boxes, spheres, cylinders, cones, pyramids, tori, and planes from the Add menu. Dimensions stay parametric.
 - Move, rotate, and scale with the gizmo (`T` `R` `S`), world or local axes, and optional grid snap.
 - Select a face and press `E` to extrude. Move the mouse along the face normal, then click or press Enter. Escape or right-click cancels. `executeCommand('extrude_face', { id, faceIndex, distance })` still applies that distance immediately.
+- Press `D` for Draw mode. Pick XY, YZ, XZ, or click a face, then draw lines, rectangles, circles, arcs, and polygons. Closed sketches become faces you can extrude. Drawing on a face splits that face.
 - Orbit the view, jump to perspective / top / front / right, and frame the selection with `F`.
 - Rename, hide, lock, parent, group, duplicate, and delete from the outliner.
 - Edit PBR materials and read world bounds in the inspector.

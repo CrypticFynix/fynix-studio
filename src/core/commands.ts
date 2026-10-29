@@ -1,9 +1,11 @@
 import * as THREE from 'three'
+import { getCameraFocus } from '../lib/cameraFocus.ts'
+import { DRAW_COMMANDS } from './drawCommands.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
 import { buildEditableMesh, elementVertexIndices, extrudeFace, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
 import { fail } from './errors.ts'
-import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, localBounds, PRIMITIVE_TYPES } from './geometry.ts'
+import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
 import { claimId, isValidId, prettyName, resolveObject, slug, takeAutoId } from './ids.ts'
 import { patchMaterial, PRESET_NAMES, resolveMaterial } from './materials.ts'
@@ -23,12 +25,11 @@ import {
 import { mergeScene, sceneFromUnknown, sceneToJson, toSceneFile } from './sceneFile.ts'
 import { summarize } from './summary.ts'
 import {
-  liftToGround,
+  centerOnFocus,
   placeOnGround,
   rotateWorld,
   setLocalFromWorldMatrix,
   setWorldPosition,
-  spawnSlot,
   stackOn,
   translateLocal,
   translateWorld,
@@ -145,15 +146,7 @@ function createPrimitive(state: AppState, args: Record<string, unknown>): Handle
   if (transformInput.position) {
     position = mergeVec({ x: 0, y: 0, z: 0 }, readPartialVec(transformInput.position, 'position'))
   } else {
-    const bounds = localBounds(geometry)
-    const span = Math.max(
-      (bounds.max.x - bounds.min.x) * Math.abs(scale.x),
-      (bounds.max.y - bounds.min.y) * Math.abs(scale.y),
-      (bounds.max.z - bounds.min.z) * Math.abs(scale.z),
-      0.8,
-    )
-    const slot = spawnSlot(state.scene, span)
-    position = { x: slot.x, y: liftToGround(geometry, rotation, scale), z: slot.z }
+    position = centerOnFocus(geometry, rotation, scale, getCameraFocus())
   }
   const object: SceneObject = {
     id,
@@ -685,7 +678,14 @@ function editableMeshSelection(state: AppState, explicitId?: string) {
 
 function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerResult {
   const mode = args.mode
-  if (mode !== 'object' && mode !== 'edit') fail('mode must be object or edit.')
+  if (mode !== 'object' && mode !== 'edit' && mode !== 'draw') fail('mode must be object, edit, or draw.')
+  if (mode === 'draw') {
+    if (state.view.editorMode === 'draw') return { silent: true, data: { mode: 'draw', drawPlane: state.view.drawPlane } }
+    state.view.editorMode = 'draw'
+    state.view.editTargetId = null
+    state.scene.subSelection = null
+    return { label: 'Draw mode', data: { mode: 'draw' } }
+  }
   if (mode === 'object') {
     if (state.view.editorMode === 'object' && state.view.selectionMode === 'object' && !state.scene.subSelection) {
       return { silent: true, data: { mode } }
@@ -732,7 +732,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'create_primitive',
     undoable: true,
-    description: 'Create a parametric mesh: box, sphere, cylinder, cone, pyramid, torus, or plane. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. A pyramid is a square base (width and depth) with an apex (height). Omit transform.position to sit the object on the ground in the next free slot. Rotation is degrees, Y is up, units are meters. Planes lie on the ground (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
+    description: 'Create a parametric mesh: box, sphere, cylinder, cone, pyramid, torus, or plane. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. A pyramid is a square base (width and depth) with an apex (height). Omit transform.position to center the object on the camera focus. An explicit transform.position still wins. Rotation is degrees, Y is up, units are meters. Planes lie flat (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
     inputSchema: {
       type: 'object',
       required: ['type'],
@@ -1025,19 +1025,19 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'get_scene_summary',
     undoable: false,
-    description: 'Return the semantic scene summary: objects, hierarchy, world transforms, bounds, materials, editorMode, editTargetId, and spatial relationships such as what sits on what. Prefer this over parsing geometry.',
+    description: 'Return the semantic scene summary: objects, hierarchy, world transforms, bounds, materials, editorMode, editTargetId, drawPlane, drawTool, and spatial relationships such as what sits on what. Prefer this over parsing geometry.',
     inputSchema: { type: 'object', properties: {} },
     run: (state) => ({ data: summarize(state.scene, state.view), label: 'Scene summary' }),
   },
   {
     name: 'set_editor_mode',
     undoable: false,
-    description: 'Switch between object mode and edit mode. Edit mode requires a selected mesh (or pass id). The edit target stays locked after the selection is cleared, until you return to object mode or that mesh is deleted. Selecting a different object while editing is refused. Tab toggles. This is view state and is not undone. Example: {"mode":"edit","id":"cube_1"}.',
+    description: 'Switch between object, edit, and draw mode. Edit mode requires a selected mesh (or pass id). Draw mode does not. The edit target stays locked after the selection is cleared, until you return to object mode or that mesh is deleted. Selecting a different object while editing is refused. Tab toggles object and edit only. D enters draw. This is view state and is not undone. Example: {"mode":"draw"}.',
     inputSchema: {
       type: 'object',
       required: ['mode'],
       properties: {
-        mode: { type: 'string', enum: ['object', 'edit'] },
+        mode: { type: 'string', enum: ['object', 'edit', 'draw'] },
         id: idSchema,
       },
     },
@@ -1115,6 +1115,7 @@ export const COMMANDS: CommandDef[] = [
     },
     run: extrudeFaceCommand,
   },
+  ...DRAW_COMMANDS,
 ]
 
 export const COMMAND_MAP: Record<string, CommandDef> = Object.fromEntries(COMMANDS.map((command) => [command.name, command]))

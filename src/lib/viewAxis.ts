@@ -8,12 +8,10 @@ export const VIEW_AXIS_FONT = '800 22px sans-serif'
 export const VIEW_AXIS_COLORS = ['#ff2d2d', '#2ee56a', '#2f7bff'] as const
 export const VIEW_AXIS_NAMES = ['X', 'Y', 'Z'] as const
 
-/** Projected axis direction drawn at a stable length so the widget stays readable while orbiting. */
-export function axisScreenVector(dx: number, dy: number, depth: number, length = VIEW_AXIS_LENGTH) {
-  const magnitude = Math.hypot(dx, dy)
-  if (magnitude < 0.015) {
-    const stub = length * 0.2
-    return { x: 0, y: depth < 0 ? -stub : stub }
-  }
-  return { x: (dx / magnitude) * length, y: (dy / magnitude) * length }
+/**
+ * Camera-space axis (x right, y up, z toward the back of the camera) in widget pixels.
+ * The scale is linear, so an axis that turns toward the camera shrinks smoothly instead of popping.
+ */
+export function axisScreenVector(cameraX: number, cameraY: number, cameraZ: number, length = VIEW_AXIS_LENGTH) {
+  return { x: cameraX * length, y: -cameraY * length, depth: cameraZ }
 }

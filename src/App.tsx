@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AIStudio } from './components/AIStudio.tsx'
+import { cancelActiveDrawStroke, commitActiveDrawStroke } from './components/DrawMode.tsx'
 import { Inspector } from './components/Inspector.tsx'
 import { Outliner } from './components/Outliner.tsx'
 import { ShortcutsDialog } from './components/ShortcutsDialog.tsx'
@@ -105,6 +106,11 @@ export default function App() {
         engine.execute('set_editor_mode', { mode: editing ? 'object' : 'edit' }, { source: 'human' })
         return
       }
+      if (key === 'd' && !meta && !event.altKey) {
+        event.preventDefault()
+        engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
+        return
+      }
       const transform = transformModeForKey(key)
       if (transform) engine.execute('set_transform_mode', { mode: transform }, { source: 'human' })
       const selectionMode = selectionModeForKey(event.key)
@@ -113,13 +119,20 @@ export default function App() {
         const sub = engine.getScene().subSelection
         if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
       }
-      if (event.key === 'Enter' && confirmExtrude()) {
-        event.preventDefault()
-        return
+      if (event.key === 'Enter') {
+        if (engine.getView().editorMode === 'draw' && commitActiveDrawStroke()) {
+          event.preventDefault()
+          return
+        }
+        if (confirmExtrude()) {
+          event.preventDefault()
+          return
+        }
       }
       if (key === 'f') engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
       if (event.key === 'Escape') {
         if (abortExtrude()) return
+        if (engine.getView().editorMode === 'draw' && cancelActiveDrawStroke()) return
         engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
       }
       if (event.key === '?') setShortcutsOpen(true)

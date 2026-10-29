@@ -1,3 +1,5 @@
+import earcut from 'earcut'
+import { frameFromFace, projectUv } from './drawPlane.ts'
 import type { EditableMesh, GeometryParams, SubElementKind, Vec3 } from './types.ts'
 
 export type MeshEdge = {
@@ -17,23 +19,29 @@ const EPS = 1e-6
 
 export function meshEdges(mesh: EditableMesh): MeshEdge[] {
   const map = new Map<string, { a: number; b: number; faceIndices: number[] }>()
+  const add = (a: number, b: number, faceIndex: number | null) => {
+    const lo = Math.min(a, b)
+    const hi = Math.max(a, b)
+    const key = `${lo}:${hi}`
+    const existing = map.get(key)
+    if (existing) {
+      if (faceIndex != null && !existing.faceIndices.includes(faceIndex)) existing.faceIndices.push(faceIndex)
+    } else map.set(key, { a: lo, b: hi, faceIndices: faceIndex == null ? [] : [faceIndex] })
+  }
   mesh.faces.forEach((face, faceIndex) => {
-    for (let i = 0; i < face.length; i += 1) {
-      const a = face[i]
-      const b = face[(i + 1) % face.length]
-      const lo = Math.min(a, b)
-      const hi = Math.max(a, b)
-      const key = `${lo}:${hi}`
-      const existing = map.get(key)
-      if (existing) existing.faceIndices.push(faceIndex)
-      else map.set(key, { a: lo, b: hi, faceIndices: [faceIndex] })
+    for (let i = 0; i < face.length; i += 1) add(face[i], face[(i + 1) % face.length], faceIndex)
+    for (const hole of mesh.holes?.[faceIndex] ?? []) {
+      for (let i = 0; i < hole.length; i += 1) add(hole[i], hole[(i + 1) % hole.length], faceIndex)
     }
   })
+  for (const wire of mesh.wires ?? []) {
+    for (let i = 0; i < wire.length - 1; i += 1) add(wire[i], wire[i + 1], null)
+  }
   return [...map.values()].map((edge, index) => ({ index, ...edge }))
 }
 
 export function meshTriangleCount(mesh: EditableMesh) {
-  return mesh.faces.reduce((sum, face) => sum + Math.max(0, face.length - 2), 0)
+  return meshToTriangles(mesh).length
 }
 
 export function meshBounds(mesh: EditableMesh) {
@@ -115,16 +123,41 @@ export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: num
     })
     return next
   })
+  const closeBase = boundaryPatch(mesh, faceIndex)
   const faces = mesh.faces.map((loop) => [...loop])
   faces[faceIndex] = cap
+  const holes = mesh.holes?.map((entry) => entry?.map((loop) => [...loop]))
+  const capHoles: number[][] = []
+  for (const hole of mesh.holes?.[faceIndex] ?? []) {
+    const lifted = hole.map((index) => {
+      const position = mesh.positions[index]
+      const next = positions.length
+      positions.push({
+        x: position.x + normal.x * distance,
+        y: position.y + normal.y * distance,
+        z: position.z + normal.z * distance,
+      })
+      return next
+    })
+    capHoles.push(lifted)
+    for (let i = 0; i < hole.length; i += 1) {
+      const a = hole[i]
+      const b = hole[(i + 1) % hole.length]
+      const a2 = lifted[i]
+      const b2 = lifted[(i + 1) % hole.length]
+      pushFace(faces, holes, [a, b, b2, a2])
+    }
+  }
+  if (holes) holes[faceIndex] = capHoles.length > 0 ? capHoles : undefined
   for (let i = 0; i < face.length; i += 1) {
     const a = face[i]
     const b = face[(i + 1) % face.length]
     const a2 = cap[i]
     const b2 = cap[(i + 1) % face.length]
-    faces.push([a, b, b2, a2])
+    pushFace(faces, holes, [a, b, b2, a2])
   }
-  return { positions, faces, edited: true }
+  if (closeBase) pushFace(faces, holes, [...face].reverse())
+  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
 }
 
 export function transformSubElement(
@@ -307,14 +340,59 @@ export function meshToTriangles(mesh: EditableMesh): Array<[Vec3, Vec3, Vec3, Ve
   const triangles: Array<[Vec3, Vec3, Vec3, Vec3]> = []
   mesh.faces.forEach((face, faceIndex) => {
     const normal = faceNormal(mesh, faceIndex)
-    for (let i = 1; i < face.length - 1; i += 1) {
-      const a = mesh.positions[face[0]]
-      const b = mesh.positions[face[i]]
-      const c = mesh.positions[face[i + 1]]
-      if (a && b && c) triangles.push([a, b, c, normal])
+    const holes = mesh.holes?.[faceIndex] ?? []
+    const frame = frameFromFace(mesh, faceIndex)
+    const convex = holes.length === 0 && frame != null && isConvexLoop(face.map((index) => projectUv(mesh.positions[index], frame)))
+    if (convex || !frame) {
+      for (let i = 1; i < face.length - 1; i += 1) {
+        const a = mesh.positions[face[0]]
+        const b = mesh.positions[face[i]]
+        const c = mesh.positions[face[i + 1]]
+        if (a && b && c) triangles.push([a, b, c, normal])
+      }
+      return
+    }
+    const flat = [...face]
+    const coords: number[] = []
+    const holeIndices: number[] = []
+    for (const index of face) {
+      const uv = projectUv(mesh.positions[index], frame)
+      coords.push(uv.u, uv.v)
+    }
+    for (const hole of holes) {
+      holeIndices.push(flat.length)
+      for (const index of hole) {
+        flat.push(index)
+        const uv = projectUv(mesh.positions[index], frame)
+        coords.push(uv.u, uv.v)
+      }
+    }
+    const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : null, 2)
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = mesh.positions[flat[indices[i]]]
+      const b = mesh.positions[flat[indices[i + 1]]]
+      const c = mesh.positions[flat[indices[i + 2]]]
+      if (!a || !b || !c) continue
+      triangles.push([a, b, c, normal])
     }
   })
   return triangles
+}
+
+function isConvexLoop(points: Array<{ u: number; v: number }>) {
+  if (points.length < 3) return false
+  let sign = 0
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index]
+    const next = points[(index + 1) % points.length]
+    const after = points[(index + 2) % points.length]
+    const cross = (next.u - current.u) * (after.v - current.v) - (next.v - current.v) * (after.u - current.u)
+    if (Math.abs(cross) < 1e-8) continue
+    const nextSign = Math.sign(cross)
+    if (sign === 0) sign = nextSign
+    else if (nextSign !== sign) return false
+  }
+  return true
 }
 
 function raycastMesh(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, origin: Vec3, direction: Vec3) {
@@ -551,8 +629,28 @@ function orientOutward(mesh: EditableMesh, reference: (center: Vec3) => Vec3) {
   return { positions: mesh.positions, faces, edited: false }
 }
 
+function pushFace(faces: number[][], holes: Array<number[][] | undefined> | undefined, loop: number[]) {
+  faces.push(loop)
+  if (holes) holes.push(undefined)
+}
+
+/** A face whose edges are not shared can grow a base when extruded, closing a flat sketch into a solid. */
+function boundaryPatch(mesh: EditableMesh, faceIndex: number) {
+  const face = mesh.faces[faceIndex] ?? []
+  const edges = meshEdges(mesh)
+  for (let index = 0; index < face.length; index += 1) {
+    const a = face[index]
+    const b = face[(index + 1) % face.length]
+    const edge = edges.find((item) => (item.a === a && item.b === b) || (item.a === b && item.b === a))
+    if (edge && edge.faceIndices.length > 1) return false
+  }
+  return true
+}
+
 function faceVertexIndices(mesh: EditableMesh, faceIndex: number) {
-  return [...new Set(mesh.faces[faceIndex] ?? [])]
+  const ids = new Set(mesh.faces[faceIndex] ?? [])
+  for (const hole of mesh.holes?.[faceIndex] ?? []) for (const index of hole) ids.add(index)
+  return [...ids]
 }
 
 function polygonNormal(loop: Vec3[]): Vec3 {

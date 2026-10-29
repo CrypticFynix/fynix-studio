@@ -114,6 +114,69 @@ export function FaceModeIcon(props: IconProps) {
   )
 }
 
+export function DrawModeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M13.2 3.8 19.4 10 9.6 19.8 3.6 20.4 4.2 14.4Z" />
+      <path d="M11.6 5.4 17.6 11.4" />
+    </Icon>
+  )
+}
+
+export function LineToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 17.5 17.5 5" strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="5" cy="17.5" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="5" r="1.3" fill="currentColor" stroke="none" />
+    </Icon>
+  )
+}
+
+export function FreehandToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 15.5c2-3 3.2-1.2 4.4-3.2 1.2-2 1.6-3.6 3.2-3.2 1.8.4 1.2 3.2 3 3.4 1.6.2 2.2-2.2 4.2-3.2" strokeWidth="2" strokeLinecap="round" />
+    </Icon>
+  )
+}
+
+export function RectangleToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="5" y="6" width="14" height="12" rx="1.2" strokeWidth="2" />
+    </Icon>
+  )
+}
+
+export function CircleToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="6.5" strokeWidth="2" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    </Icon>
+  )
+}
+
+export function ArcToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 16.5a7 7 0 0 1 12-5" strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="6" cy="16.5" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="7.2" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="11.5" r="1.2" fill="currentColor" stroke="none" />
+    </Icon>
+  )
+}
+
+export function PolygonToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 4.5 19 9.2 16.4 18.2 7.6 18.2 5 9.2Z" strokeWidth="2" />
+    </Icon>
+  )
+}
+
 export function TranslateToolIcon(props: IconProps) {
   return (
     <Icon {...props}>

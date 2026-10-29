@@ -141,6 +141,13 @@ export function transformBounds(bounds: { min: Vec3; max: Vec3 }, matrix: THREE.
   return makeBounds(min, max)
 }
 
+/** Position an object's origin so its rotated bounds are centered on `focus`. */
+export function centerOnFocus(geometry: GeometryParams, rotation: Vec3, scale: Vec3, focus: Vec3): Vec3 {
+  const matrix = matrixFromTransform({ position: { x: 0, y: 0, z: 0 }, rotation, scale })
+  const center = transformBounds(localBounds(geometry), matrix).center
+  return { x: focus.x - center.x, y: focus.y - center.y, z: focus.z - center.z }
+}
+
 export function liftToGround(geometry: GeometryParams, rotation: Vec3, scale: Vec3): number {
   const matrix = matrixFromTransform({ position: { x: 0, y: 0, z: 0 }, rotation, scale })
   return -transformBounds(localBounds(geometry), matrix).min.y

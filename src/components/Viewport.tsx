@@ -2,7 +2,8 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { AutoModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { DrawLayer } from './DrawMode.tsx'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
 import { arrowPointsOutward } from '../lib/gizmoArrows.ts'
@@ -30,6 +31,7 @@ import {
   updateExtrudeSession,
 } from '../lib/extrudeSession.ts'
 import { armGizmo, blockPickingBriefly, gizmoBlocksPicking, ignoreRaycast, isOrbiting, releaseGizmo, setOrbiting } from '../lib/interaction.ts'
+import { setCameraFocus } from '../lib/cameraFocus.ts'
 import { pushLiveMesh, registerLiveMesh, restoreLiveMesh, writeMeshGeometry } from '../lib/liveMesh.ts'
 import { getNode, isAnyDragging, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
@@ -93,7 +95,7 @@ export function Viewport() {
         camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.1, far: 160 }}
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
-          if (isExtruding() || gizmoBlocksPicking() || takeSubPick()) return
+          if (isExtruding() || gizmoBlocksPicking() || takeSubPick() || engine.getView().editorMode === 'draw') return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -124,12 +126,13 @@ export function Viewport() {
         <StageGuides />
         <SceneNodes parentId={null} />
         <SelectionBounds ids={snap.view.editorMode === 'object' ? summary.selectedIds : []} />
-        {snap.view.editorMode === 'object' ? <Gizmo /> : <SubGizmo />}
+        {snap.view.editorMode === 'object' ? <Gizmo /> : snap.view.editorMode === 'edit' ? <SubGizmo /> : null}
+        <DrawLayer />
         <OrbitControls
           makeDefault
           enableDamping
           enableZoom
-          enableRotate
+          enableRotate={snap.view.editorMode !== 'draw'}
           enablePan
           dampingFactor={0.12}
           rotateSpeed={0.85}
@@ -381,8 +384,26 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
     if (object.geometry) return buildGeometry(object.geometry)
     return null
   }, [meshKey, geometryKey, object.mesh, object.geometry])
+  const wireGeometry = useMemo(() => {
+    const wires = object.mesh?.wires
+    if (!wires?.length || !object.mesh) return null
+    const positions: number[] = []
+    for (const wire of wires) {
+      for (let index = 0; index < wire.length - 1; index += 1) {
+        const a = object.mesh.positions[wire[index]]
+        const b = object.mesh.positions[wire[index + 1]]
+        if (!a || !b) continue
+        positions.push(a.x, a.y, a.z, b.x, b.y, b.z)
+      }
+    }
+    if (positions.length === 0) return null
+    const next = new THREE.BufferGeometry()
+    next.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    return next
+  }, [meshKey, object.mesh])
 
   useEffect(() => () => geometry?.dispose(), [geometry])
+  useEffect(() => () => wireGeometry?.dispose(), [wireGeometry])
   useEffect(() => () => {
     const material = hoverRing.material
     material.map?.dispose()
@@ -492,6 +513,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           onClick={(event) => {
             event.stopPropagation()
             if (gizmoBlocksPicking() || isExtruding()) return
+            if (snap.view.editorMode === 'draw') return
             if (snap.view.editorMode === 'object') {
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
@@ -528,6 +550,18 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             depthWrite={object.material.opacity > 0.95}
           />
         </mesh>
+      )}
+      {wireGeometry && (
+        <lineSegments
+          geometry={wireGeometry}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (snap.view.editorMode !== 'object') return
+            engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+          }}
+        >
+          <lineBasicMaterial color={selected ? '#3b82f6' : '#d7efe4'} />
+        </lineSegments>
       )}
       {geometry && (
         <>
@@ -606,6 +640,15 @@ function SelectionBar() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
   const editing = subObjectToolsVisible(snap.view.editorMode)
+  const drawing = snap.view.editorMode === 'draw'
+  const drawTools: Array<{ tool: 'line' | 'freehand' | 'rectangle' | 'circle' | 'arc' | 'polygon'; label: string; icon: typeof LineToolIcon }> = [
+    { tool: 'line', label: 'Line — click points, Enter to finish', icon: LineToolIcon },
+    { tool: 'freehand', label: 'Freehand — drag', icon: FreehandToolIcon },
+    { tool: 'rectangle', label: 'Rectangle — drag', icon: RectangleToolIcon },
+    { tool: 'circle', label: 'Circle — drag from center', icon: CircleToolIcon },
+    { tool: 'arc', label: 'Arc — three clicks', icon: ArcToolIcon },
+    { tool: 'polygon', label: 'Polygon — drag from center', icon: PolygonToolIcon },
+  ]
   const primaryId = snap.scene.selection[snap.scene.selection.length - 1]
   const primary = primaryId ? snap.scene.objects[primaryId] : undefined
   const editTarget = snap.view.editTargetId ? snap.scene.objects[snap.view.editTargetId] : undefined
@@ -651,7 +694,63 @@ function SelectionBar() {
             </TooltipTrigger>
             <TooltipContent>{canEdit || editing ? 'Edit (Tab)' : 'Select a mesh before Edit mode'}</TooltipContent>
           </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Draw (D)"
+                aria-pressed={drawing}
+                className={`grid size-8 place-items-center rounded-full ${drawing ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })}
+              >
+                <DrawModeIcon className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Draw (D)</TooltipContent>
+          </Tooltip>
         </div>
+        {drawing && (
+          <>
+            <div className="h-6 w-px bg-white/20" aria-hidden />
+            <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Drawing plane">
+              {(['XY', 'YZ', 'XZ'] as const).map((plane) => {
+                const active = snap.view.drawPlane?.kind === 'axis' && snap.view.drawPlane.plane === plane
+                return (
+                  <button
+                    key={plane}
+                    type="button"
+                    aria-pressed={active}
+                    className={`rounded-full px-2 py-1 font-mono text-[11px] ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                    onClick={() => engine.execute('set_draw_plane', { plane }, { source: 'human' })}
+                  >
+                    {plane}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Draw tools">
+              {drawTools.map((item) => {
+                const active = snap.view.drawTool === item.tool
+                return (
+                  <Tooltip key={item.tool}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={item.label}
+                        aria-pressed={active}
+                        className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                        onClick={() => engine.execute('set_draw_tool', { tool: item.tool }, { source: 'human' })}
+                      >
+                        <item.icon className="size-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent>{item.label}</TooltipContent>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          </>
+        )}
         {editing && (
           <>
             <div className="h-6 w-px bg-white/20" aria-hidden />
@@ -1254,7 +1353,6 @@ function ViewAxisGizmo() {
 function ViewAxisBridge() {
   const camera = useThree((state) => state.camera)
   const controls = useThree((state) => state.controls) as { target: THREE.Vector3 } | null
-  const origin = useMemo(() => new THREE.Vector3(), [])
   const tip = useMemo(() => new THREE.Vector3(), [])
   useFrame(() => {
     const canvas = viewAxisCanvas.current
@@ -1263,11 +1361,14 @@ function ViewAxisBridge() {
     context.clearRect(0, 0, canvas.width, canvas.height)
     axisEnds.length = 0
     const center = canvas.width / 2
-    origin.copy(controls.target).project(camera)
+    const elements = camera.matrixWorldInverse.elements
     const projected = axisDirections.map((direction) => {
-      tip.copy(controls.target).add(direction).project(camera)
-      const screen = axisScreenVector(tip.x - origin.x, origin.y - tip.y, tip.z - origin.z, VIEW_AXIS_LENGTH)
-      return { x: screen.x, y: screen.y, depth: tip.z - origin.z }
+      tip.copy(direction)
+      const x = tip.x * elements[0] + tip.y * elements[4] + tip.z * elements[8]
+      const y = tip.x * elements[1] + tip.y * elements[5] + tip.z * elements[9]
+      const z = tip.x * elements[2] + tip.y * elements[6] + tip.z * elements[10]
+      const screen = axisScreenVector(x, y, z, VIEW_AXIS_LENGTH)
+      return { x: screen.x, y: screen.y, depth: screen.depth }
     })
     const order = [0, 1, 2].sort((a, b) => projected[b].depth - projected[a].depth)
     for (const index of order) {
@@ -1315,9 +1416,6 @@ function drawAxis(
   context.beginPath()
   context.arc(labelX, labelY, VIEW_AXIS_LABEL_RADIUS, 0, Math.PI * 2)
   context.fill()
-  context.lineWidth = 2
-  context.strokeStyle = 'rgba(255,255,255,0.92)'
-  context.stroke()
   context.globalAlpha = 1
   context.font = VIEW_AXIS_FONT
   context.textAlign = 'center'
@@ -1471,7 +1569,8 @@ function CameraRig() {
   }, [camera, controls, snap.view.cameraNonce, snap.view.cameraRequest])
 
   useFrame((_, delta) => {
-    if (axisViewRequest.direction && controls && !anim.current) {
+    if (controls) setCameraFocus({ x: controls.target.x, y: controls.target.y, z: controls.target.z })
+    if (axisViewRequest.direction && controls && !anim.current && engine.getView().editorMode !== 'draw') {
       const direction = axisViewRequest.direction.clone().normalize()
       axisViewRequest.direction = null
       const distance = Math.max(camera.position.distanceTo(controls.target), 1.6)

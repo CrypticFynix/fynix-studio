@@ -53,7 +53,7 @@ describe('gizmo handles', () => {
     expect(transformModeForKey('r')).toBe('rotate')
     expect(transformModeForKey('s')).toBe('scale')
     const engine = new CommandEngine()
-    expect(engine.getProtocol().version).toBe('0.6.3')
+    expect(engine.getProtocol().version).toBe('0.7.0')
     expect(engine.getToolsSchema().some((tool) => tool.name === 'set_transform_mode')).toBe(true)
     engine.execute('set_transform_mode', { mode: 'scale' })
     expect(engine.getView().transformMode).toBe('scale')
@@ -63,15 +63,18 @@ describe('gizmo handles', () => {
 })
 
 describe('view axis widget', () => {
-  it('is about twice the previous widget and keeps a stable axis length', () => {
+  it('scales the axis widget with the camera and does not snap a short axis to a stub', () => {
     expect(VIEW_AXIS_CANVAS).toBe(192)
     expect(VIEW_AXIS_LINE_WIDTH).toBeGreaterThanOrEqual(5)
     expect(VIEW_AXIS_LABEL_RADIUS).toBeGreaterThanOrEqual(14)
     expect(VIEW_AXIS_HIT_RADIUS).toBeGreaterThan(16)
     expect(VIEW_AXIS_LENGTH).toBeGreaterThan(34)
     const diagonal = axisScreenVector(0.2, 0.2, 1)
-    expect(Math.hypot(diagonal.x, diagonal.y)).toBeCloseTo(VIEW_AXIS_LENGTH, 5)
+    expect(diagonal.x).toBeCloseTo(0.2 * VIEW_AXIS_LENGTH, 5)
+    expect(diagonal.y).toBeCloseTo(-0.2 * VIEW_AXIS_LENGTH, 5)
     const facing = axisScreenVector(0.001, 0, -1)
-    expect(Math.hypot(facing.x, facing.y)).toBeLessThan(VIEW_AXIS_LENGTH * 0.5)
+    const nearer = axisScreenVector(0.002, 0, -1)
+    expect(Math.hypot(facing.x, facing.y)).toBeCloseTo(0.001 * VIEW_AXIS_LENGTH, 5)
+    expect(Math.hypot(nearer.x, nearer.y)).toBeCloseTo(2 * Math.hypot(facing.x, facing.y), 5)
   })
 })

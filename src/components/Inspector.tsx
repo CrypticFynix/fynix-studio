@@ -43,7 +43,7 @@ export function Inspector() {
                 onClick={() => void navigator.clipboard?.writeText(object.id)}
               >
                 {object.id}
-                {object.primitive ? ` · ${object.primitive}` : ' · group'}
+                {object.primitive ? ` · ${object.primitive}` : object.kind === 'mesh' ? ' · sketch' : ' · group'}
               </button>
             </div>
             {snap.scene.subSelection?.objectId === object.id && (

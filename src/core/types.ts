@@ -85,6 +85,10 @@ export type Transform = {
 export type EditableMesh = {
   positions: Vec3[]
   faces: number[][]
+  /** Hole loops aligned with `faces`. A missing entry means that face has no holes. */
+  holes?: Array<number[][] | undefined>
+  /** Open polylines stored as vertex chains. They are not closed and have no face. */
+  wires?: number[][]
   edited: boolean
 }
 
@@ -120,7 +124,12 @@ export type SceneState = {
 
 export type TransformMode = 'translate' | 'rotate' | 'scale'
 export type SelectionMode = 'object' | 'auto' | 'vertex' | 'edge' | 'face'
-export type EditorMode = 'object' | 'edit'
+export type EditorMode = 'object' | 'edit' | 'draw'
+export type AxisPlaneName = 'XY' | 'YZ' | 'XZ'
+export type DrawTool = 'line' | 'freehand' | 'rectangle' | 'circle' | 'arc' | 'polygon'
+export type DrawPlane =
+  | { kind: 'axis'; plane: AxisPlaneName; origin: Vec3 }
+  | { kind: 'face'; objectId: string; faceIndex: number }
 export type CoordinateSpace = 'world' | 'local'
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'right'
 
@@ -134,6 +143,8 @@ export type ViewState = {
   gridSnap: boolean
   editorMode: EditorMode
   editTargetId: string | null
+  drawPlane: DrawPlane | null
+  drawTool: DrawTool
   selectionMode: SelectionMode
   snapTranslation: number
   snapRotation: number
@@ -209,6 +220,8 @@ export type SceneSummary = {
   primarySelection: string | null
   editorMode: EditorMode
   editTargetId: string | null
+  drawPlane: DrawPlane | null
+  drawTool: DrawTool
   selectionMode: SelectionMode
   subSelection: (SubSelection & { label: string }) | null
   objects: ObjectSummary[]
@@ -253,7 +266,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.6.3'
+  version: '0.7.0'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -273,6 +286,8 @@ export function createInitialView(): ViewState {
     gridSnap: false,
     editorMode: 'object',
     editTargetId: null,
+    drawPlane: null,
+    drawTool: 'line',
     selectionMode: 'object',
     snapTranslation: 0.5,
     snapRotation: 15,
