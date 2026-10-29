@@ -22,6 +22,7 @@ import {
   DOCK_WIDTH_KEY,
   OUTLINER_HEIGHT_KEY,
 } from './lib/panelLayout.ts'
+import { ERROR_TOAST_MS, activeCommandError } from './lib/errorToast.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
 
@@ -36,7 +37,7 @@ export default function App() {
   const dockRef = useRef<HTMLDivElement>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
-  const latestError = [...snap.log].reverse().find((entry) => !entry.ok && entry.command !== 'undo' && entry.command !== 'redo')
+  const latestError = activeCommandError(snap.log)
   const showError = latestError && latestError.id !== dismissedError ? latestError : null
   const primary = snap.scene.selection[snap.scene.selection.length - 1]
   const primaryName = primary ? snap.scene.objects[primary]?.name : null
@@ -44,6 +45,12 @@ export default function App() {
   useEffect(() => {
     document.title = primaryName ? `Fynix Studio — ${primaryName}` : 'Fynix Studio'
   }, [primaryName])
+
+  useEffect(() => {
+    if (!showError) return
+    const timer = window.setTimeout(() => setDismissedError(showError.id), ERROR_TOAST_MS)
+    return () => window.clearTimeout(timer)
+  }, [showError])
 
   useEffect(() => {
     const node = dockRef.current
@@ -184,8 +191,9 @@ export default function App() {
           )}
           {showError && (
             <button
+              key={showError.id}
               type="button"
-              className="absolute top-3 left-1/2 z-40 max-w-[min(520px,80%)] -translate-x-1/2 rounded-full border border-destructive/40 bg-[#2a1418] px-3 py-1.5 text-xs text-[#ffd0d4]"
+              className="fynix-toast absolute top-3 left-1/2 z-40 max-w-[min(520px,80%)] -translate-x-1/2 rounded-full border border-destructive/40 bg-[#2a1418] px-3 py-1.5 text-xs text-[#ffd0d4]"
               onClick={() => setDismissedError(showError.id)}
             >
               {showError.error ?? showError.label}

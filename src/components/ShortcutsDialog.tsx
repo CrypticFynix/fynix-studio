@@ -3,8 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.ts
 const SHORTCUTS = [
   ['T / R / S', 'Translate, rotate, scale'],
   ['Tab', 'Toggle Object mode and Edit mode'],
-  ['1', 'Object mode'],
-  ['2 / 3 / 4 / 5', 'Edit mode: auto, vertex, edge, face'],
+  ['1 / 2 / 3 / 4', 'Edit mode: auto, vertex, edge, face'],
   ['E', 'Extrude the selected face with the mouse'],
   ['Click / Enter', 'Confirm the extrusion'],
   ['Right-click', 'Cancel the extrusion'],

@@ -7,12 +7,12 @@ export function transformModeForKey(key: string): TransformMode | null {
   return null
 }
 
+/** Edit-mode filters, in toolbar order. Object/Edit is Tab, not a number key. */
 export function selectionModeForKey(key: string): SelectionMode | null {
-  if (key === '1') return 'object'
-  if (key === '2') return 'auto'
-  if (key === '3') return 'vertex'
-  if (key === '4') return 'edge'
-  if (key === '5') return 'face'
+  if (key === '1') return 'auto'
+  if (key === '2') return 'vertex'
+  if (key === '3') return 'edge'
+  if (key === '4') return 'face'
   return null
 }
 

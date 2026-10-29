@@ -57,3 +57,12 @@ button { cursor: pointer; }
 ::selection { background: rgba(142, 224, 198, 0.28); }
 
 code { font-family: var(--font-mono); }
+
+.fynix-toast {
+  animation: fynix-toast 3s ease forwards;
+}
+
+@keyframes fynix-toast {
+  0%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}

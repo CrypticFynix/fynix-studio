@@ -490,6 +490,10 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
             }
+            if (object.id !== snap.view.editTargetId) {
+              const switched = engine.execute('set_editor_mode', { mode: 'edit', id: object.id }, { source: 'human' })
+              if (!switched.ok) return
+            }
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
             if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
           }}
@@ -533,7 +537,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           </lineSegments>
         </>
       )}
-      {object.mesh && selected && snap.view.editorMode === 'edit' && (
+      {object.mesh && snap.view.editorMode === 'edit' && snap.view.editTargetId === object.id && (
         <MeshOverlay
           objectId={object.id}
           mesh={object.mesh}
@@ -602,12 +606,13 @@ function SelectionBar() {
   const editing = subObjectToolsVisible(snap.view.editorMode)
   const primaryId = snap.scene.selection[snap.scene.selection.length - 1]
   const primary = primaryId ? snap.scene.objects[primaryId] : undefined
-  const canEdit = Boolean(primary?.kind === 'mesh' && primary.mesh && !primary.locked)
+  const editTarget = snap.view.editTargetId ? snap.scene.objects[snap.view.editTargetId] : undefined
+  const canEdit = Boolean((primary?.kind === 'mesh' && primary.mesh && !primary.locked) || (editing && editTarget?.mesh && !editTarget.locked))
   const modes: Array<{ mode: Exclude<SelectionMode, 'object'>; label: string; key: string; icon: typeof ObjectModeIcon }> = [
-    { mode: 'auto', label: 'Auto', key: '2', icon: AutoModeIcon },
-    { mode: 'vertex', label: 'Vertex', key: '3', icon: VertexModeIcon },
-    { mode: 'edge', label: 'Edge', key: '4', icon: EdgeModeIcon },
-    { mode: 'face', label: 'Face', key: '5', icon: FaceModeIcon },
+    { mode: 'auto', label: 'Auto', key: '1', icon: AutoModeIcon },
+    { mode: 'vertex', label: 'Vertex', key: '2', icon: VertexModeIcon },
+    { mode: 'edge', label: 'Edge', key: '3', icon: EdgeModeIcon },
+    { mode: 'face', label: 'Face', key: '4', icon: FaceModeIcon },
   ]
   const status = snap.view.editorMode === 'object'
     ? 'Object mode'
@@ -622,7 +627,7 @@ function SelectionBar() {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label="Object (1)"
+                aria-label="Object"
                 aria-pressed={snap.view.editorMode === 'object'}
                 className={`grid size-8 place-items-center rounded-full ${snap.view.editorMode === 'object' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
                 onClick={() => engine.execute('set_editor_mode', { mode: 'object' }, { source: 'human' })}
@@ -630,7 +635,7 @@ function SelectionBar() {
                 <ObjectModeIcon className="size-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent>Object (1)</TooltipContent>
+            <TooltipContent>Object</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -715,7 +720,6 @@ function MeshOverlay({
   selected: { kind: SubElementKind; index: number } | null
 }) {
   const edgeGeo = useRef<THREE.BufferGeometry>(null)
-  const edgeHaloGeo = useRef<THREE.BufferGeometry>(null)
   const pointGeo = useRef<THREE.BufferGeometry>(null)
   const faceGeo = useRef<THREE.BufferGeometry>(null)
   const selectedEdgeGeo = useRef<THREE.BufferGeometry>(null)
@@ -733,8 +737,7 @@ function MeshOverlay({
   const showEdges = markers.edges
 
   const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
-    writeEdges(edgeHaloGeo.current, live, 0.012)
-    writeEdges(edgeGeo.current, live, 0)
+    writeEdges(edgeGeo.current, live)
     writePoints(pointGeo.current, live)
     const faceVisible = writeSelectedFace(faceGeo.current, live, current)
     if (faceMesh.current) faceMesh.current.visible = faceVisible
@@ -764,17 +767,13 @@ function MeshOverlay({
 
   return (
     <group raycast={ignoreRaycast}>
-      <lineSegments visible={showEdges} renderOrder={3} raycast={ignoreRaycast}>
-        <bufferGeometry ref={edgeHaloGeo} />
-        <lineBasicMaterial color="#f4f6fa" transparent opacity={0.95} depthTest={false} depthWrite={false} />
-      </lineSegments>
       <lineSegments visible={showEdges} renderOrder={4} raycast={ignoreRaycast}>
         <bufferGeometry ref={edgeGeo} />
-        <lineBasicMaterial ref={edgeMat} color="#14181f" transparent opacity={0.95} depthTest={false} depthWrite={false} />
+        <lineBasicMaterial ref={edgeMat} color="#111318" transparent depthTest={false} depthWrite={false} />
       </lineSegments>
       <points visible={showPoints} renderOrder={6} raycast={ignoreRaycast}>
         <bufferGeometry ref={pointGeo} />
-        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color="#ffffff" size={7} sizeAttenuation={false} transparent depthTest={false} />
+        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color="#111318" size={7} sizeAttenuation={false} transparent depthTest={false} />
       </points>
       <mesh ref={selectedPoint} visible={false} raycast={ignoreRaycast}>
         <sphereGeometry args={[0.035, 10, 8]} />
@@ -841,13 +840,9 @@ function createVertexMarkerTexture() {
   const context = canvas.getContext('2d')
   if (context) {
     context.clearRect(0, 0, 64, 64)
-    context.fillStyle = '#f4f6fa'
-    context.beginPath()
-    context.arc(32, 32, 30, 0, Math.PI * 2)
-    context.fill()
     context.fillStyle = '#111318'
     context.beginPath()
-    context.arc(32, 32, 16, 0, Math.PI * 2)
+    context.arc(32, 32, 24, 0, Math.PI * 2)
     context.fill()
   }
   const texture = new THREE.CanvasTexture(canvas)
@@ -1153,7 +1148,7 @@ function ScreenSubPicker() {
       const view = engine.getView()
       const mode = view.selectionMode
       const scene = engine.getScene()
-      const id = scene.selection[scene.selection.length - 1]
+      const id = view.editTargetId
       const object = id ? scene.objects[id] : undefined
       const node = id ? getNode(id) : undefined
       const painter = id ? subHoverPainters.get(id) : undefined
@@ -1203,8 +1198,7 @@ function ScreenSubPicker() {
       if (event.button !== 0 || isExtruding() || gizmoBlocksPicking()) return
       const hit = pick(event, true)
       if (!hit) return
-      const scene = engine.getScene()
-      const id = scene.selection[scene.selection.length - 1]
+      const id = engine.getView().editTargetId
       if (!id) return
       subPickConsumed = true
       blockPickingBriefly()
