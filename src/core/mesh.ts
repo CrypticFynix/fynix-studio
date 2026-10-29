@@ -186,6 +186,14 @@ export function moveVertices(mesh: EditableMesh, updates: Array<{ index: number;
   return { positions, faces: mesh.faces.map((face) => [...face]), edited: true }
 }
 
+export const SCREEN_PICK = {
+  vertex: 26,
+  edge: 20,
+  autoVertex: 18,
+  autoEdge: 14,
+  hysteresis: 6,
+} as const
+
 export function pickSubElement(options: {
   mesh: EditableMesh
   localToWorld: (point: Vec3) => Vec3
@@ -196,52 +204,103 @@ export function pickSubElement(options: {
   mode: 'auto' | 'vertex' | 'edge' | 'face'
   vertexSlop?: number
   edgeSlop?: number
+  sticky?: { kind: 'vertex' | 'edge'; index: number } | null
 }): SubElementHit | null {
-  const vertexSlop = options.vertexSlop ?? 12
-  const edgeSlop = options.edgeSlop ?? 8
+  const vertexSlop = options.vertexSlop ?? (options.mode === 'vertex' ? SCREEN_PICK.vertex : SCREEN_PICK.autoVertex)
+  const edgeSlop = options.edgeSlop ?? (options.mode === 'edge' ? SCREEN_PICK.edge : SCREEN_PICK.autoEdge)
   const faceHit = raycastMesh(options.mesh, options.localToWorld, options.rayOrigin, options.rayDirection)
   if (options.mode === 'face') return faceHit ? { kind: 'face', index: faceHit.faceIndex, point: faceHit.point } : null
 
   const vertices = options.mesh.positions.map((position, index) => ({
     index,
     screen: options.worldToScreen(options.localToWorld(position)),
-    world: options.localToWorld(position),
   }))
-  const nearestVertex = (pool: number[]) => closestScreen(pool.map((index) => vertices[index]).filter(Boolean), options.pointer, vertexSlop)
-  const nearestEdge = (pool: MeshEdge[]) => {
+  const facing = frontFacing(options.mesh, options.localToWorld, options.rayOrigin)
+  const vertexPool = facing.vertices.length > 0 ? facing.vertices : vertices.map((vertex) => vertex.index)
+  const edges = meshEdges(options.mesh)
+  const edgePool = facing.edges.length > 0 ? facing.edges : edges
+  const nearestVertex = (slop: number) => closestScreen(vertexPool.map((index) => vertices[index]).filter(Boolean), options.pointer, slop)
+  const edgeDistance = (index: number) => {
+    const edge = edges[index]
+    const a = edge ? vertices[edge.a]?.screen : undefined
+    const b = edge ? vertices[edge.b]?.screen : undefined
+    if (!a || !b) return Number.POSITIVE_INFINITY
+    return distanceToSegment(options.pointer, a, b)
+  }
+  const nearestEdge = (slop: number) => {
     let best: { index: number; distance: number; point: Vec3 } | null = null
-    for (const edge of pool) {
-      const a = vertices[edge.a]?.screen
-      const b = vertices[edge.b]?.screen
-      if (!a || !b) continue
-      const distance = distanceToSegment(options.pointer, a, b)
-      if (distance > edgeSlop) continue
+    for (const edge of edgePool) {
+      const distance = edgeDistance(edge.index)
+      if (distance > slop) continue
       if (!best || distance < best.distance) {
         best = { index: edge.index, distance, point: average([options.mesh.positions[edge.a], options.mesh.positions[edge.b]]) }
       }
     }
     return best
   }
-
-  if (options.mode === 'vertex') {
-    const pool = faceHit ? faceVertexIndices(options.mesh, faceHit.faceIndex) : vertices.map((vertex) => vertex.index)
-    const hit = nearestVertex(pool) ?? nearestVertex(vertices.map((vertex) => vertex.index))
-    return hit ? { kind: 'vertex', index: hit.index, point: options.mesh.positions[hit.index] } : null
-  }
-  if (options.mode === 'edge') {
-    const edges = meshEdges(options.mesh)
-    const faceEdges = faceHit ? edges.filter((edge) => edge.faceIndices.includes(faceHit.faceIndex)) : edges
-    const hit = nearestEdge(faceEdges) ?? nearestEdge(edges)
-    return hit ? { kind: 'edge', index: hit.index, point: hit.point } : null
+  const vertexDistance = (index: number) => {
+    const screen = vertices[index]?.screen
+    if (!screen) return Number.POSITIVE_INFINITY
+    return Math.hypot(screen.x - options.pointer.x, screen.y - options.pointer.y)
   }
 
-  if (!faceHit) return null
-  const faceVertices = faceVertexIndices(options.mesh, faceHit.faceIndex)
-  const vertex = nearestVertex(faceVertices)
-  if (vertex) return { kind: 'vertex', index: vertex.index, point: options.mesh.positions[vertex.index] }
-  const edge = nearestEdge(meshEdges(options.mesh).filter((item) => item.faceIndices.includes(faceHit.faceIndex)))
-  if (edge) return { kind: 'edge', index: edge.index, point: edge.point }
-  return { kind: 'face', index: faceHit.faceIndex, point: faceHit.point }
+  if (options.mode === 'vertex' || options.mode === 'auto') {
+    const slop = options.mode === 'vertex' ? vertexSlop : SCREEN_PICK.autoVertex
+    const nearest = nearestVertex(slop)
+    const held = holdIndex(options.sticky, 'vertex', nearest, slop, vertexDistance)
+    if (held != null && vertexDistance(held) <= slop) {
+      return { kind: 'vertex', index: held, point: options.mesh.positions[held] }
+    }
+    if (options.mode === 'vertex') return null
+  }
+  if (options.mode === 'edge' || options.mode === 'auto') {
+    const slop = options.mode === 'edge' ? edgeSlop : SCREEN_PICK.autoEdge
+    const nearest = nearestEdge(slop)
+    const held = holdIndex(options.sticky, 'edge', nearest, slop, edgeDistance)
+    if (held != null && edgeDistance(held) <= slop) {
+      const edge = edges[held]
+      return edge ? { kind: 'edge', index: held, point: average([options.mesh.positions[edge.a], options.mesh.positions[edge.b]]) } : null
+    }
+    if (options.mode === 'edge') return null
+  }
+  return faceHit ? { kind: 'face', index: faceHit.faceIndex, point: faceHit.point } : null
+}
+
+function holdIndex(
+  sticky: { kind: 'vertex' | 'edge'; index: number } | null | undefined,
+  kind: 'vertex' | 'edge',
+  nearest: { index: number; distance: number } | null,
+  slop: number,
+  distanceOf: (index: number) => number,
+) {
+  if (sticky?.kind === kind) {
+    const previous = distanceOf(sticky.index)
+    if (previous <= slop && (!nearest || nearest.distance + SCREEN_PICK.hysteresis >= previous)) return sticky.index
+  }
+  return nearest?.index ?? null
+}
+
+function frontFacing(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, rayOrigin: Vec3) {
+  const vertices: number[] = []
+  const seen = new Set<number>()
+  const faces = new Set<number>()
+  mesh.faces.forEach((face, faceIndex) => {
+    const normal = faceNormal(mesh, faceIndex)
+    const center = faceCenter(mesh, faceIndex)
+    const origin = localToWorld(center)
+    const nudged = localToWorld({ x: center.x + normal.x, y: center.y + normal.y, z: center.z + normal.z })
+    const worldNormal = { x: nudged.x - origin.x, y: nudged.y - origin.y, z: nudged.z - origin.z }
+    const toward = { x: rayOrigin.x - origin.x, y: rayOrigin.y - origin.y, z: rayOrigin.z - origin.z }
+    if (worldNormal.x * toward.x + worldNormal.y * toward.y + worldNormal.z * toward.z <= 0) return
+    faces.add(faceIndex)
+    for (const index of face) {
+      if (seen.has(index)) continue
+      seen.add(index)
+      vertices.push(index)
+    }
+  })
+  const edges = meshEdges(mesh).filter((edge) => edge.faceIndices.some((face) => faces.has(face)))
+  return { vertices, edges }
 }
 
 export function meshToTriangles(mesh: EditableMesh): Array<[Vec3, Vec3, Vec3, Vec3]> {

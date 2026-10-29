@@ -24,7 +24,7 @@ import {
   subscribeExtrudeStructure,
   updateExtrudeSession,
 } from '../lib/extrudeSession.ts'
-import { armGizmo, gizmoBlocksPicking, ignoreRaycast, isOrbiting, releaseGizmo, setOrbiting } from '../lib/interaction.ts'
+import { armGizmo, blockPickingBriefly, gizmoBlocksPicking, ignoreRaycast, isOrbiting, releaseGizmo, setOrbiting } from '../lib/interaction.ts'
 import { pushLiveMesh, registerLiveMesh, restoreLiveMesh, writeMeshGeometry } from '../lib/liveMesh.ts'
 import { getNode, isAnyDragging, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
@@ -38,6 +38,34 @@ const worldB = new THREE.Vector3()
 const deltaQuaternion = new THREE.Quaternion()
 const inverseQuaternion = new THREE.Quaternion()
 const deltaEuler = new THREE.Euler()
+const viewPoint = new THREE.Vector3()
+
+type SubHoverPainter = {
+  vertex: (position: Vec3) => void
+  edge: (a: Vec3, b: Vec3) => void
+  hide: () => void
+}
+
+const subHoverPainters = new Map<string, SubHoverPainter>()
+let stickyPick: { kind: 'vertex' | 'edge'; index: number } | null = null
+let subPickConsumed = false
+
+function registerSubHover(id: string, painter: SubHoverPainter) {
+  subHoverPainters.set(id, painter)
+  return () => {
+    if (subHoverPainters.get(id) === painter) subHoverPainters.delete(id)
+  }
+}
+
+function takeSubPick() {
+  const consumed = subPickConsumed
+  subPickConsumed = false
+  return consumed
+}
+
+function markBody(mesh: THREE.Mesh | null) {
+  if (mesh) mesh.userData.fynixBody = true
+}
 
 export function Viewport() {
   const snap = useEngine()
@@ -58,7 +86,7 @@ export function Viewport() {
         camera={{ position: [5.4, 3.15, 6.7], fov: 36, near: 0.1, far: 160 }}
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
-          if (isExtruding() || gizmoBlocksPicking()) return
+          if (isExtruding() || gizmoBlocksPicking() || takeSubPick()) return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -88,7 +116,7 @@ export function Viewport() {
         <directionalLight position={[-6, 4, -3]} intensity={0.45} color="#9eb6ff" />
         <StageGuides />
         <SceneNodes parentId={null} />
-        <SelectionBounds ids={snap.view.selectionMode === 'object' ? summary.selectedIds : []} />
+        <SelectionBounds ids={summary.selectedIds} />
         {snap.view.selectionMode === 'object' ? <Gizmo /> : <SubGizmo />}
         <OrbitControls
           makeDefault
@@ -113,6 +141,7 @@ export function Viewport() {
         />
         <CameraRig />
         <ExtrudeController />
+        <ScreenSubPicker />
       </Canvas>
       <ExtrudeHud />
       <SelectionBar />
@@ -329,9 +358,9 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   const ref = useRef<THREE.Group>(null)
   const meshRef = useRef<THREE.Mesh>(null)
   const liveGeometry = useRef<THREE.BufferGeometry | null>(null)
-  const hoverPoint = useRef<THREE.Mesh>(null)
   const hoverEdge = useRef<THREE.LineSegments>(null)
   const hoverPositions = useMemo(() => new Float32Array(6), [])
+  const hoverRing = useMemo(() => createHoverRing(), [])
   const snap = useEngine()
   const camera = useThree((state) => state.camera)
   const size = useThree((state) => state.size)
@@ -347,6 +376,11 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   }, [meshKey, geometryKey, object.mesh, object.geometry])
 
   useEffect(() => () => geometry?.dispose(), [geometry])
+  useEffect(() => () => {
+    const material = hoverRing.material
+    material.map?.dispose()
+    material.dispose()
+  }, [hoverRing])
 
   useLayoutEffect(() => {
     const node = ref.current
@@ -394,6 +428,33 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   }, [geometry, object.id, object.mesh])
 
   useLayoutEffect(() => {
+    markBody(meshRef.current)
+  })
+
+  useLayoutEffect(() => {
+    return registerSubHover(object.id, {
+      vertex(position) {
+        hoverRing.position.set(position.x, position.y, position.z)
+        hoverRing.visible = true
+        if (hoverEdge.current) hoverEdge.current.visible = false
+      },
+      edge(a, b) {
+        const attribute = hoverEdge.current?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+        if (!attribute || !hoverEdge.current) return
+        attribute.setXYZ(0, a.x, a.y, a.z)
+        attribute.setXYZ(1, b.x, b.y, b.z)
+        attribute.needsUpdate = true
+        hoverEdge.current.visible = true
+        hoverRing.visible = false
+      },
+      hide() {
+        hoverRing.visible = false
+        if (hoverEdge.current) hoverEdge.current.visible = false
+      },
+    })
+  }, [hoverRing, object.id])
+
+  useLayoutEffect(() => {
     const mesh = meshRef.current
     if (!mesh || !geometry) return
     const live = liveGeometry.current
@@ -408,11 +469,6 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
     }
     if (mesh.geometry !== geometry) mesh.geometry = geometry
   })
-
-  const hideHover = () => {
-    if (hoverPoint.current) hoverPoint.current.visible = false
-    if (hoverEdge.current) hoverEdge.current.visible = false
-  }
 
   return (
     <group ref={ref}>
@@ -436,39 +492,6 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
             if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
           }}
-          onPointerMove={(event) => {
-            if (snap.view.selectionMode === 'object' || !selected || event.buttons !== 0 || shouldSkipHover(object.id)) {
-              hideHover()
-              return
-            }
-            const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
-            const sub = snap.scene.subSelection
-            const same = sub?.objectId === object.id && hit?.kind === sub.kind && hit.index === sub.index
-            if (!hit || same || hit.kind === 'face' || !object.mesh) {
-              hideHover()
-              return
-            }
-            if (hit.kind === 'vertex') {
-              const position = object.mesh.positions[hit.index]
-              hoverPoint.current?.position.set(position.x, position.y, position.z)
-              if (hoverPoint.current) hoverPoint.current.visible = Boolean(position)
-              if (hoverEdge.current) hoverEdge.current.visible = false
-              return
-            }
-            const edge = meshEdges(object.mesh)[hit.index]
-            const attribute = hoverEdge.current?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
-            if (!edge || !attribute) {
-              hideHover()
-              return
-            }
-            const a = object.mesh.positions[edge.a]
-            const b = object.mesh.positions[edge.b]
-            attribute.setXYZ(0, a.x, a.y, a.z)
-            attribute.setXYZ(1, b.x, b.y, b.z)
-            attribute.needsUpdate = true
-            if (hoverPoint.current) hoverPoint.current.visible = false
-            if (hoverEdge.current) hoverEdge.current.visible = true
-          }}
           onDoubleClick={(event) => {
             event.stopPropagation()
             engine.execute('focus_camera', { id: object.id }, { source: 'human' })
@@ -480,7 +503,6 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             document.body.style.cursor = 'pointer'
           }}
           onPointerOut={() => {
-            hideHover()
             if (isExtruding() || isAnyDragging()) return
             setHovered(false)
             document.body.style.cursor = ''
@@ -501,10 +523,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
       )}
       {geometry && (
         <>
-          <mesh ref={hoverPoint} visible={false} raycast={ignoreRaycast}>
-            <sphereGeometry args={[0.028, 8, 6]} />
-            <meshBasicMaterial color="#f0c27a" depthTest={false} />
-          </mesh>
+          <primitive object={hoverRing} />
           <lineSegments ref={hoverEdge} visible={false} raycast={ignoreRaycast}>
             <bufferGeometry>
               <bufferAttribute attach="attributes-position" args={[hoverPositions, 3]} />
@@ -517,6 +536,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
         <MeshOverlay
           objectId={object.id}
           mesh={object.mesh}
+          mode={snap.view.selectionMode}
           selected={snap.scene.subSelection?.objectId === object.id ? snap.scene.subSelection : null}
         />
       )}
@@ -546,13 +566,7 @@ function pickAt(
     vWorld.set(point.x, point.y, point.z).applyMatrix4(matrix)
     return { x: vWorld.x, y: vWorld.y, z: vWorld.z }
   }
-  const worldToScreen = (point: Vec3) => {
-    vScreen.set(point.x, point.y, point.z).project(camera)
-    return {
-      x: (vScreen.x * 0.5 + 0.5) * size.width,
-      y: (1 - (vScreen.y * 0.5 + 0.5)) * size.height,
-    }
-  }
+  const worldToScreen = (point: Vec3) => projectToScreen(camera, point, size)
   const origin = sharedRaycaster.ray.origin
   const direction = sharedRaycaster.ray.direction
   return pickSubElement({
@@ -566,7 +580,18 @@ function pickAt(
       y: (1 - (event.pointer.y * 0.5 + 0.5)) * size.height,
     },
     mode,
+    sticky: stickyPick,
   })
+}
+
+function projectToScreen(camera: THREE.Camera, point: Vec3, size: { width: number; height: number }) {
+  viewPoint.copy(vWorld.set(point.x, point.y, point.z)).applyMatrix4(camera.matrixWorldInverse)
+  if (viewPoint.z >= -1e-4) return { x: 1e7, y: 1e7 }
+  vScreen.set(point.x, point.y, point.z).project(camera)
+  return {
+    x: (vScreen.x * 0.5 + 0.5) * size.width,
+    y: (1 - (vScreen.y * 0.5 + 0.5)) * size.height,
+  }
 }
 
 function SelectionBar() {
@@ -596,7 +621,7 @@ function SelectionBar() {
                     className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
                     onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
                   >
-                    <item.icon className="size-[18px]" />
+                    <item.icon className="size-4" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>{item.label} ({item.key})</TooltipContent>
@@ -617,7 +642,7 @@ function SelectionBar() {
                   if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
                 }}
               >
-                <ExtrudeFaceIcon className="size-[18px]" />
+                <ExtrudeFaceIcon className="size-4" />
               </button>
             </TooltipTrigger>
             <TooltipContent>Extrude Face (E)</TooltipContent>
@@ -634,10 +659,12 @@ function SelectionBar() {
 function MeshOverlay({
   objectId,
   mesh,
+  mode,
   selected,
 }: {
   objectId: string
   mesh: EditableMesh
+  mode: SelectionMode
   selected: { kind: SubElementKind; index: number } | null
 }) {
   const edgeGeo = useRef<THREE.BufferGeometry>(null)
@@ -647,10 +674,14 @@ function MeshOverlay({
   const selectedPoint = useRef<THREE.Mesh>(null)
   const faceMesh = useRef<THREE.Mesh>(null)
   const selectedEdge = useRef<THREE.LineSegments>(null)
+  const edgeMat = useRef<THREE.LineBasicMaterial>(null)
+  const pointMat = useRef<THREE.PointsMaterial>(null)
   const selectedRef = useRef(selected)
   const meshRef = useRef(mesh)
   selectedRef.current = selected
   meshRef.current = mesh
+  const showPoints = mode === 'vertex' || mode === 'auto'
+  const showEdges = mode === 'edge' || mode === 'auto' || mode === 'vertex' || mode === 'face'
 
   const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
     writeEdges(edgeGeo.current, live)
@@ -670,7 +701,12 @@ function MeshOverlay({
 
   useLayoutEffect(() => {
     paint(mesh, selected)
-  }, [mesh, selected])
+    if (edgeMat.current) edgeMat.current.opacity = mode === 'edge' ? 0.95 : mode === 'vertex' ? 0.28 : 0.5
+    if (pointMat.current) {
+      pointMat.current.size = mode === 'vertex' ? 9 : 6
+      pointMat.current.color.set(mode === 'vertex' ? '#ffffff' : '#d5deea')
+    }
+  }, [mesh, mode, selected])
 
   useLayoutEffect(() => {
     return registerLiveMesh(objectId, {
@@ -681,13 +717,13 @@ function MeshOverlay({
 
   return (
     <group raycast={ignoreRaycast}>
-      <lineSegments raycast={ignoreRaycast}>
+      <lineSegments visible={showEdges} raycast={ignoreRaycast}>
         <bufferGeometry ref={edgeGeo} />
-        <lineBasicMaterial color="#8aa0b8" transparent opacity={0.85} depthWrite={false} />
+        <lineBasicMaterial ref={edgeMat} color="#d5deea" transparent opacity={0.85} depthTest={false} depthWrite={false} />
       </lineSegments>
-      <points raycast={ignoreRaycast}>
+      <points visible={showPoints} raycast={ignoreRaycast}>
         <bufferGeometry ref={pointGeo} />
-        <pointsMaterial color="#d5deea" size={5} sizeAttenuation={false} />
+        <pointsMaterial ref={pointMat} color="#ffffff" size={9} sizeAttenuation={false} depthTest={false} />
       </points>
       <mesh ref={selectedPoint} visible={false} raycast={ignoreRaycast}>
         <sphereGeometry args={[0.035, 10, 8]} />
@@ -946,27 +982,192 @@ function Gizmo() {
 }
 
 function SelectionBounds({ ids }: { ids: string[] }) {
-  return ids.map((id) => <BoundsHelper key={id} id={id} />)
+  return ids.map((id) => <ShapeCage key={id} id={id} />)
 }
 
-function BoundsHelper({ id }: { id: string }) {
-  const helper = useMemo(() => {
-    const box = new THREE.BoxHelper(new THREE.Object3D(), 0x8ee0c6)
-    const material = box.material
-    if (!Array.isArray(material)) {
-      material.depthTest = false
-      material.transparent = true
-      material.opacity = 0.95
-    }
-    box.raycast = ignoreRaycast
-    box.renderOrder = 5
-    return box
-  }, [])
+function ShapeCage({ id }: { id: string }) {
+  const cages = useRef(new Map<THREE.Mesh, THREE.LineSegments>())
   useFrame(() => {
-    const node = getNode(id)
-    if (node) helper.setFromObject(node)
+    const root = getNode(id)
+    const seen = new Set<THREE.Mesh>()
+    root?.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (!mesh.isMesh || !mesh.userData.fynixBody || !mesh.geometry) return
+      seen.add(mesh)
+      let line = cages.current.get(mesh)
+      if (!line) {
+        const material = new THREE.LineBasicMaterial({ color: 0x8ee0c6, transparent: true, opacity: 0.95, depthTest: false })
+        line = new THREE.LineSegments(new THREE.BufferGeometry(), material)
+        line.raycast = ignoreRaycast
+        line.renderOrder = 6
+        line.frustumCulled = false
+        cages.current.set(mesh, line)
+      }
+      if (line.parent !== mesh) mesh.add(line)
+      const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+      const version = position?.version ?? 0
+      if (line.userData.source !== mesh.geometry || line.userData.version !== version) {
+        const next = cageFromGeometry(mesh.geometry)
+        line.geometry.dispose()
+        line.geometry = next
+        line.userData.source = mesh.geometry
+        line.userData.version = version
+      }
+      let shell = mesh.children.find((child) => child.userData.fynixShell) as THREE.Mesh | undefined
+      if (!shell) {
+        shell = new THREE.Mesh(
+          mesh.geometry,
+          new THREE.MeshBasicMaterial({ color: 0x8ee0c6, side: THREE.BackSide, depthWrite: false }),
+        )
+        shell.userData.fynixShell = true
+        shell.scale.setScalar(1.025)
+        shell.raycast = ignoreRaycast
+        shell.renderOrder = 4
+        mesh.add(shell)
+      }
+      if (shell.geometry !== mesh.geometry) shell.geometry = mesh.geometry
+    })
+    for (const [mesh, line] of cages.current) {
+      if (seen.has(mesh)) continue
+      line.removeFromParent()
+      line.geometry.dispose()
+      const material = line.material
+      if (!Array.isArray(material)) material.dispose()
+      const shell = mesh.children.find((child) => child.userData.fynixShell) as THREE.Mesh | undefined
+      if (shell) {
+        shell.removeFromParent()
+        const shellMaterial = shell.material
+        if (!Array.isArray(shellMaterial)) shellMaterial.dispose()
+      }
+      cages.current.delete(mesh)
+    }
   })
-  return <primitive object={helper} />
+  useEffect(() => () => {
+    for (const line of cages.current.values()) {
+      line.removeFromParent()
+      line.geometry.dispose()
+      const material = line.material
+      if (!Array.isArray(material)) material.dispose()
+    }
+    cages.current.clear()
+  }, [])
+  return null
+}
+
+function cageFromGeometry(source: THREE.BufferGeometry) {
+  return new THREE.EdgesGeometry(source, 28)
+}
+
+function ScreenSubPicker() {
+  const camera = useThree((state) => state.camera)
+  const gl = useThree((state) => state.gl)
+  const size = useThree((state) => state.size)
+  useEffect(() => {
+    const dom = gl.domElement
+    const pick = (event: PointerEvent, allowButton = false) => {
+      const mode = engine.getView().selectionMode
+      const scene = engine.getScene()
+      const id = scene.selection[scene.selection.length - 1]
+      const object = id ? scene.objects[id] : undefined
+      const node = id ? getNode(id) : undefined
+      const painter = id ? subHoverPainters.get(id) : undefined
+      if (!object?.mesh || !node || mode === 'object' || shouldSkipHover(id ?? '') || (!allowButton && event.buttons !== 0)) {
+        stickyPick = null
+        painter?.hide()
+        return null
+      }
+      const rect = dom.getBoundingClientRect()
+      const pointer = {
+        x: ((event.clientX - rect.left) / Math.max(rect.width, 1)) * size.width,
+        y: ((event.clientY - rect.top) / Math.max(rect.height, 1)) * size.height,
+      }
+      sharedNdc.set((pointer.x / size.width) * 2 - 1, -(pointer.y / size.height) * 2 + 1)
+      sharedRaycaster.setFromCamera(sharedNdc, camera)
+      node.updateWorldMatrix(true, false)
+      const matrix = node.matrixWorld
+      const hit = pickSubElement({
+        mesh: object.mesh,
+        localToWorld: (point) => {
+          vWorld.set(point.x, point.y, point.z).applyMatrix4(matrix)
+          return { x: vWorld.x, y: vWorld.y, z: vWorld.z }
+        },
+        worldToScreen: (point) => projectToScreen(camera, point, size),
+        rayOrigin: { x: sharedRaycaster.ray.origin.x, y: sharedRaycaster.ray.origin.y, z: sharedRaycaster.ray.origin.z },
+        rayDirection: { x: sharedRaycaster.ray.direction.x, y: sharedRaycaster.ray.direction.y, z: sharedRaycaster.ray.direction.z },
+        pointer,
+        mode,
+        sticky: stickyPick,
+      })
+      if (hit?.kind === 'vertex' || hit?.kind === 'edge') stickyPick = { kind: hit.kind, index: hit.index }
+      else stickyPick = null
+      if (!painter) return hit
+      if (!hit || hit.kind === 'face') painter.hide()
+      else if (hit.kind === 'vertex') painter.vertex(object.mesh.positions[hit.index])
+      else {
+        const edge = meshEdges(object.mesh)[hit.index]
+        if (edge) painter.edge(object.mesh.positions[edge.a], object.mesh.positions[edge.b])
+        else painter.hide()
+      }
+      return hit
+    }
+    const onMove = (event: PointerEvent) => {
+      pick(event)
+    }
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0 || isExtruding() || gizmoBlocksPicking()) return
+      const hit = pick(event, true)
+      if (!hit) return
+      const scene = engine.getScene()
+      const id = scene.selection[scene.selection.length - 1]
+      if (!id) return
+      subPickConsumed = true
+      blockPickingBriefly()
+      engine.execute('select_sub_element', { id, kind: hit.kind, index: hit.index }, { source: 'human' })
+    }
+    const onLeave = () => {
+      stickyPick = null
+      for (const painter of subHoverPainters.values()) painter.hide()
+    }
+    dom.addEventListener('pointermove', onMove)
+    dom.addEventListener('pointerdown', onDown)
+    dom.addEventListener('pointerleave', onLeave)
+    return () => {
+      dom.removeEventListener('pointermove', onMove)
+      dom.removeEventListener('pointerdown', onDown)
+      dom.removeEventListener('pointerleave', onLeave)
+    }
+  }, [camera, gl, size])
+  return null
+}
+
+function createHoverRing() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const context = canvas.getContext('2d')
+  if (context) {
+    context.clearRect(0, 0, 64, 64)
+    context.strokeStyle = '#f0c27a'
+    context.lineWidth = 5
+    context.beginPath()
+    context.arc(32, 32, 22, 0, Math.PI * 2)
+    context.stroke()
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    color: '#f0c27a',
+    depthTest: false,
+    depthWrite: false,
+    transparent: true,
+    sizeAttenuation: false,
+  })
+  const sprite = new THREE.Sprite(material)
+  sprite.scale.set(0.03, 0.03, 1)
+  sprite.visible = false
+  sprite.renderOrder = 12
+  sprite.raycast = ignoreRaycast
+  return sprite
 }
 
 function OriginAxes() {

@@ -2,29 +2,75 @@ import type { ReactNode, SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement>
 
+/** Shared isometric cube. Every selection icon uses these coordinates and this viewBox. */
+export const ISO_CUBE_VIEWBOX = '0 0 24 24'
+export const ISO_CUBE_SHELL = 'M12 3.2 20.2 8v8L12 20.8 3.8 16V8L12 3.2Z'
+export const ISO_CUBE_INNER = 'M12 12.2 20.2 8M12 12.2 3.8 8M12 12.2v8.6'
+export const ISO_CUBE_VERTEX = { x: 12, y: 3.2 }
+export const ISO_CUBE_EDGE = 'M12 3.2 20.2 8'
+export const ISO_CUBE_FACE = 'M12 3.2 20.2 8 12 12.2 3.8 8Z'
+export const ISO_CUBE_FACES = [
+  'M12 3.2 20.2 8 12 12.2 3.8 8Z',
+  'M3.8 8 12 12.2 12 20.8 3.8 16Z',
+  'M20.2 8 20.2 16 12 20.8 12 12.2Z',
+] as const
+export const ISO_CUBE_VERTICES = [
+  { x: 12, y: 3.2 },
+  { x: 20.2, y: 8 },
+  { x: 20.2, y: 16 },
+  { x: 12, y: 20.8 },
+  { x: 3.8, y: 16 },
+  { x: 3.8, y: 8 },
+  { x: 12, y: 12.2 },
+] as const
+
+export type ModeIconKind = 'object' | 'auto' | 'vertex' | 'edge' | 'face'
+
+export function modeIconGeometry(kind: ModeIconKind) {
+  return {
+    kind,
+    viewBox: ISO_CUBE_VIEWBOX,
+    shell: ISO_CUBE_SHELL,
+    inner: ISO_CUBE_INNER,
+  }
+}
+
 function Icon({ children, ...props }: IconProps & { children: ReactNode }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden {...props}>
+    <svg viewBox={ISO_CUBE_VIEWBOX} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden {...props}>
       {children}
     </svg>
+  )
+}
+
+function CubeWire({ faint = false }: { faint?: boolean }) {
+  return (
+    <>
+      <path d={ISO_CUBE_SHELL} opacity={faint ? 0.35 : 1} />
+      <path d={ISO_CUBE_INNER} opacity={faint ? 0.35 : 1} />
+    </>
   )
 }
 
 export function ObjectModeIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M12 3.2 20.2 8v8L12 20.8 3.8 16V8L12 3.2Z" />
-      <path d="M12 12.2 20.2 8M12 12.2 3.8 8M12 12.2v8.6" />
+      <CubeWire />
     </Icon>
   )
 }
 
 export function AutoModeIcon(props: IconProps) {
   return (
-    <Icon {...props}>
-      <path d="M12 4.2 18.6 8v6.2L12 18.2 5.4 14.2V8L12 4.2Z" />
-      <path d="M12 11.1 18.6 8M12 11.1 5.4 8M12 11.1v7.1" />
-      <path d="M18.2 4.2 19.1 6.1 21 7l-1.9.9-.9 1.9-.9-1.9L15.4 7l1.9-.9.9-1.9Z" fill="currentColor" stroke="none" />
+    <Icon {...props} stroke="#5c6573">
+      {ISO_CUBE_FACES.map((face, index) => (
+        <path key={face} d={face} fill={['#d5dbe3', '#aeb6c2', '#8b93a1'][index]} stroke="none" />
+      ))}
+      <path d={ISO_CUBE_SHELL} stroke="#5c6573" />
+      <path d={ISO_CUBE_INNER} stroke="#5c6573" />
+      {ISO_CUBE_VERTICES.map((vertex) => (
+        <circle key={`${vertex.x}-${vertex.y}`} cx={vertex.x} cy={vertex.y} r="1.15" fill="#2c3340" stroke="none" />
+      ))}
     </Icon>
   )
 }
@@ -32,12 +78,8 @@ export function AutoModeIcon(props: IconProps) {
 export function VertexModeIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M12 3.2 20.2 8v8L12 20.8 3.8 16V8L12 3.2Z" />
-      <path d="M12 12.2 20.2 8M12 12.2 3.8 8M12 12.2v8.6" />
-      <circle cx="12" cy="3.2" r="1.35" fill="currentColor" stroke="none" />
-      <circle cx="20.2" cy="8" r="1.35" fill="currentColor" stroke="none" />
-      <circle cx="3.8" cy="8" r="1.35" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="20.8" r="1.35" fill="currentColor" stroke="none" />
+      <CubeWire faint />
+      <circle cx={ISO_CUBE_VERTEX.x} cy={ISO_CUBE_VERTEX.y} r="1.7" fill="currentColor" stroke="none" />
     </Icon>
   )
 }
@@ -45,9 +87,8 @@ export function VertexModeIcon(props: IconProps) {
 export function EdgeModeIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M12 3.2 20.2 8v8L12 20.8 3.8 16V8L12 3.2Z" opacity="0.45" />
-      <path d="M12 12.2 3.8 8M12 12.2v8.6" opacity="0.45" />
-      <path d="M12 3.2 20.2 8 12 12.2 12 3.2" strokeWidth="2.6" />
+      <CubeWire faint />
+      <path d={ISO_CUBE_EDGE} strokeWidth="2.8" />
     </Icon>
   )
 }
@@ -55,9 +96,8 @@ export function EdgeModeIcon(props: IconProps) {
 export function FaceModeIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M12 3.2 20.2 8v8L12 20.8 3.8 16V8L12 3.2Z" />
-      <path d="M12 12.2 3.8 8M12 12.2v8.6" opacity="0.55" />
-      <path d="M12 3.2 20.2 8 12 12.2Z" fill="currentColor" stroke="none" opacity="0.85" />
+      <CubeWire faint />
+      <path d={ISO_CUBE_FACE} fill="currentColor" stroke="none" />
     </Icon>
   )
 }

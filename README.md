@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.4 puts the scene outliner above the inspector in a resizable right dock, adds a pyramid primitive and ASCII FBX export, and keeps the ground grid visible from either side of the floor. Face extrusion still follows the mouse. The workspace starts empty, and AI Studio stays collapsed until you open it.
+Version 0.5 uses one isometric cube for every selection icon, picks vertices and edges in screen space, and draws a selection cage that follows the real mesh. The outliner stays above the inspector, and the stage still starts empty.
 
 ## Run it
 
