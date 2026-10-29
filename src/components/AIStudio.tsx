@@ -38,7 +38,7 @@ function summarizeScene(revision: number) {
 
 type LlmSettings = { baseUrl: string; model: string; apiKey: string }
 
-export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export function AIStudio({ open, height, onToggle }: { open: boolean; height: number; onToggle: () => void }) {
   const snap = useEngine()
   const connected = useBridgeConnected()
   const [prompt, setPrompt] = useState('')
@@ -126,7 +126,7 @@ export function AIStudio({ open, onToggle }: { open: boolean; onToggle: () => vo
   }
 
   return (
-    <section className={cn('flex shrink-0 flex-col border-t border-border bg-[#10141b]', open ? 'h-[220px]' : 'h-10')}>
+    <section className={cn('flex shrink-0 flex-col border-t border-border bg-[#10141b]', open ? 'min-h-0' : 'h-10')} style={open ? { height } : undefined}>
       <div className="flex h-10 items-center gap-2 px-3">
         <Sparkles className="size-4 text-[#e3a15a]" />
         <span className="text-sm font-medium">AI Studio</span>

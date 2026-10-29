@@ -12,8 +12,9 @@ import {
   LampDesk,
   Magnet,
   Move,
-  PanelLeft,
   PanelRight,
+  Plus,
+  Pyramid,
   Redo2,
   RotateCw,
   Scaling,
@@ -40,23 +41,20 @@ const PRIMITIVES: Array<{ type: PrimitiveType; label: string; icon: typeof Box }
   { type: 'sphere', label: 'Sphere', icon: Circle },
   { type: 'cylinder', label: 'Cylinder', icon: Cylinder },
   { type: 'cone', label: 'Cone', icon: Cone },
+  { type: 'pyramid', label: 'Pyramid', icon: Pyramid },
   { type: 'torus', label: 'Torus', icon: Torus },
   { type: 'plane', label: 'Plane', icon: Square },
 ]
 
 export function Toolbar({
   compact,
-  leftOpen,
-  rightOpen,
-  onToggleLeft,
-  onToggleRight,
+  dockOpen,
+  onToggleDock,
   onShowShortcuts,
 }: {
   compact: boolean
-  leftOpen: boolean
-  rightOpen: boolean
-  onToggleLeft: () => void
-  onToggleRight: () => void
+  dockOpen: boolean
+  onToggleDock: () => void
   onShowShortcuts: () => void
 }) {
   const snap = useEngine()
@@ -68,8 +66,8 @@ export function Toolbar({
     engine.execute('import_scene_json', { json: text, mode: 'replace' }, { source: 'human' })
   }
 
-  function exportAs(kind: 'json' | 'obj' | 'stl' | 'gltf') {
-    const command = { json: 'export_scene_json', obj: 'export_obj', stl: 'export_stl', gltf: 'export_gltf' }[kind]
+  function exportAs(kind: 'json' | 'obj' | 'stl' | 'gltf' | 'fbx') {
+    const command = { json: 'export_scene_json', obj: 'export_obj', stl: 'export_stl', gltf: 'export_gltf', fbx: 'export_scene_fbx' }[kind]
     const result = engine.execute(command, {}, { source: 'human' })
     if (!result.ok || !result.data || typeof result.data !== 'object') return
     const file = result.data as { filename: string; text: string; mime: string }
@@ -85,37 +83,34 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.2</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.4</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
       {compact && (
-        <>
-          <IconTip label={leftOpen ? 'Hide outliner' : 'Show outliner'}>
-            <Button variant={leftOpen ? 'secondary' : 'ghost'} size="icon" onClick={onToggleLeft} aria-label="Toggle outliner">
-              <PanelLeft />
-            </Button>
-          </IconTip>
-          <IconTip label={rightOpen ? 'Hide inspector' : 'Show inspector'}>
-            <Button variant={rightOpen ? 'secondary' : 'ghost'} size="icon" onClick={onToggleRight} aria-label="Toggle inspector">
-              <PanelRight />
-            </Button>
-          </IconTip>
-        </>
+        <IconTip label={dockOpen ? 'Hide scene dock' : 'Show scene dock'}>
+          <Button variant={dockOpen ? 'secondary' : 'ghost'} size="icon" onClick={onToggleDock} aria-label="Toggle scene dock">
+            <PanelRight />
+          </Button>
+        </IconTip>
       )}
       <div className="flex items-center gap-0.5 overflow-x-auto">
-        {PRIMITIVES.map((item) => (
-          <IconTip key={item.type} label={`Add ${item.label}`}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={`Add ${item.label}`}
-              onClick={() => engine.execute('create_primitive', { type: item.type }, { source: 'human' })}
-            >
-              <item.icon />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="secondary" size="sm" aria-label="Add primitive">
+              <Plus />
+              Add
             </Button>
-          </IconTip>
-        ))}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuLabel>Primitives</DropdownMenuLabel>
+            {PRIMITIVES.map((item) => (
+              <DropdownMenuItem key={item.type} onSelect={() => engine.execute('create_primitive', { type: item.type }, { source: 'human' })}>
+                <item.icon /> {item.label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Separator orientation="vertical" className="mx-1 h-7" />
         <IconTip label="Translate (T)">
           <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Translate" onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
@@ -217,6 +212,7 @@ export function Toolbar({
             <DropdownMenuItem onSelect={() => exportAs('gltf')}>glTF</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => exportAs('obj')}>OBJ</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => exportAs('stl')}>STL</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportAs('fbx')}>FBX</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <DropdownMenu>

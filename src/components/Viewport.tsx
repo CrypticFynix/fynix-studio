@@ -2,6 +2,8 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
+import { AutoModeIcon, EdgeModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
@@ -159,7 +161,8 @@ const StageGuides = memo(function StageGuides() {
 function ShadowCatcher() {
   const mesh = useMemo(() => {
     const geometry = new THREE.PlaneGeometry(80, 80)
-    const material = new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false })
+    const material = new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false, side: THREE.FrontSide })
+    material.transparent = true
     const plane = new THREE.Mesh(geometry, material)
     plane.rotation.x = -Math.PI / 2
     plane.position.y = -0.02
@@ -201,6 +204,7 @@ function StudioGrid() {
       fadeDistance={28}
       fadeStrength={1.5}
       infiniteGrid
+      side={THREE.DoubleSide}
       raycast={ignoreRaycast}
       frustumCulled={false}
     />
@@ -569,38 +573,56 @@ function SelectionBar() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
   const owner = sub ? snap.scene.objects[sub.objectId] : undefined
-  const modes: Array<{ mode: SelectionMode; label: string; key: string }> = [
-    { mode: 'object', label: 'Object', key: '1' },
-    { mode: 'auto', label: 'Auto', key: '2' },
-    { mode: 'vertex', label: 'Vertex', key: '3' },
-    { mode: 'edge', label: 'Edge', key: '4' },
-    { mode: 'face', label: 'Face', key: '5' },
+  const modes: Array<{ mode: SelectionMode; label: string; key: string; icon: typeof ObjectModeIcon }> = [
+    { mode: 'object', label: 'Object', key: '1', icon: ObjectModeIcon },
+    { mode: 'auto', label: 'Auto', key: '2', icon: AutoModeIcon },
+    { mode: 'vertex', label: 'Vertex', key: '3', icon: VertexModeIcon },
+    { mode: 'edge', label: 'Edge', key: '4', icon: EdgeModeIcon },
+    { mode: 'face', label: 'Face', key: '5', icon: FaceModeIcon },
   ]
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex items-start justify-between gap-3 px-3">
-      <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
-        {modes.map((item) => (
-          <button
-            key={item.mode}
-            type="button"
-            className={`rounded-full px-2.5 py-1 text-[11px] tracking-wide ${snap.view.selectionMode === item.mode ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
-            onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
-          >
-            {item.label}
-            <span className="ml-1 font-mono opacity-70">{item.key}</span>
-          </button>
-        ))}
-        <button
-          type="button"
-          disabled={sub?.kind !== 'face'}
-          className="rounded-full px-2.5 py-1 text-[11px] tracking-wide text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
-          onClick={() => {
-            if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
-          }}
-        >
-          Extrude
-          <span className="ml-1 font-mono opacity-70">E</span>
-        </button>
+      <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
+          {modes.map((item) => {
+            const active = snap.view.selectionMode === item.mode
+            return (
+              <Tooltip key={item.mode}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`${item.label} (${item.key})`}
+                    aria-pressed={active}
+                    className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                    onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
+                  >
+                    <item.icon className="size-[18px]" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{item.label} ({item.key})</TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+        <div className="h-6 w-px bg-white/20" aria-hidden />
+        <div className="flex items-center rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Extrude Face (E)"
+                disabled={sub?.kind !== 'face'}
+                className="grid size-8 place-items-center rounded-full text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
+                onClick={() => {
+                  if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
+                }}
+              >
+                <ExtrudeFaceIcon className="size-[18px]" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Extrude Face (E)</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
       <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#e7edf6] backdrop-blur">
         {owner && sub ? `Selected: ${owner.name} › ${sub.kind[0].toUpperCase()}${sub.kind.slice(1)} #${sub.index}` : snap.view.selectionMode === 'object' ? 'Object mode' : `${snap.view.selectionMode} mode`}

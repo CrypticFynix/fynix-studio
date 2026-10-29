@@ -10,7 +10,7 @@ export type Interpretation =
 const HELP = 'Try “create a table”, “make a circle of 8 pillars”, “stack a red sphere on top of cube_1”, “color selected gold”, or paste {"command":"create_primitive","args":{"type":"box"}}.'
 
 const COLOR = 'red|blue|green|gold|white|black|orange|purple|teal|copper|chrome|wood|glass|clay|rubber|plastic'
-const KIND = 'box|cube|sphere|ball|cylinder|cone|torus|donut|plane'
+const KIND = 'box|cube|sphere|ball|cylinder|cone|pyramid|torus|donut|plane'
 
 const KIND_MAP: Record<string, PrimitiveType> = {
   box: 'box',
@@ -19,6 +19,7 @@ const KIND_MAP: Record<string, PrimitiveType> = {
   ball: 'sphere',
   cylinder: 'cylinder',
   cone: 'cone',
+  pyramid: 'pyramid',
   torus: 'torus',
   donut: 'torus',
   plane: 'plane',

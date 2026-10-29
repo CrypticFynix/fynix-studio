@@ -1,6 +1,6 @@
 export type Vec3 = { x: number; y: number; z: number }
 
-export type PrimitiveType = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane'
+export type PrimitiveType = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'pyramid'
 
 export type BoxParams = {
   type: 'box'
@@ -50,6 +50,13 @@ export type PlaneParams = {
   heightSegments: number
 }
 
+export type PyramidParams = {
+  type: 'pyramid'
+  width: number
+  depth: number
+  height: number
+}
+
 export type GeometryParams =
   | BoxParams
   | SphereParams
@@ -57,6 +64,7 @@ export type GeometryParams =
   | ConeParams
   | TorusParams
   | PlaneParams
+  | PyramidParams
 
 export type MaterialProps = {
   color: string
@@ -240,7 +248,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.2.0'
+  version: '0.4.0'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]

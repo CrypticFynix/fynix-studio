@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AIStudio } from './components/AIStudio.tsx'
 import { Inspector } from './components/Inspector.tsx'
 import { Outliner } from './components/Outliner.tsx'
@@ -8,18 +8,32 @@ import { Viewport } from './components/Viewport.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import { useEngine } from './hooks/useEngine.ts'
 import { selectionModeForKey, transformModeForKey } from './core/shortcuts.ts'
-import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
+import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { requestModalExtrude } from './lib/extrudeSession.ts'
+import {
+  AI_STUDIO_HEIGHT,
+  DOCK_WIDTH,
+  OUTLINER_HEIGHT,
+  clampPanelSize,
+  readPanelSize,
+  writePanelSize,
+  AI_STUDIO_HEIGHT_KEY,
+  DOCK_WIDTH_KEY,
+  OUTLINER_HEIGHT_KEY,
+} from './lib/panelLayout.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
 
 export default function App() {
   const snap = useEngine()
   const compact = useMediaQuery('(max-width: 1100px)')
-  const [leftOpen, setLeftOpen] = useState(false)
-  const [rightOpen, setRightOpen] = useState(false)
+  const [dockOpen, setDockOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(() => readAiStudioOpen(browserStorage()))
+  const [dockWidth, setDockWidth] = useState(() => readPanelSize(browserStorage(), DOCK_WIDTH_KEY, DOCK_WIDTH.fallback, DOCK_WIDTH.min, DOCK_WIDTH.max))
+  const [outlinerHeight, setOutlinerHeight] = useState(() => readPanelSize(browserStorage(), OUTLINER_HEIGHT_KEY, OUTLINER_HEIGHT.fallback, OUTLINER_HEIGHT.min, OUTLINER_HEIGHT.max))
+  const [aiHeight, setAiHeight] = useState(() => readPanelSize(browserStorage(), AI_STUDIO_HEIGHT_KEY, AI_STUDIO_HEIGHT.fallback, AI_STUDIO_HEIGHT.min, AI_STUDIO_HEIGHT.max))
+  const dockRef = useRef<HTMLDivElement>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const latestError = [...snap.log].reverse().find((entry) => !entry.ok && entry.command !== 'undo' && entry.command !== 'redo')
@@ -30,6 +44,17 @@ export default function App() {
   useEffect(() => {
     document.title = primaryName ? `Fynix Studio — ${primaryName}` : 'Fynix Studio'
   }, [primaryName])
+
+  useEffect(() => {
+    const node = dockRef.current
+    if (!node) return
+    const observer = new ResizeObserver(() => {
+      const max = Math.max(OUTLINER_HEIGHT.min, node.clientHeight - 180)
+      setOutlinerHeight((height) => Math.min(height, max))
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [compact, dockOpen])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -117,18 +142,40 @@ export default function App() {
       <div className="flex h-full min-h-0 flex-col bg-[#10141b] text-foreground">
         <Toolbar
           compact={compact}
-          leftOpen={leftOpen}
-          rightOpen={rightOpen}
-          onToggleLeft={() => setLeftOpen((open) => !open)}
-          onToggleRight={() => setRightOpen((open) => !open)}
+          dockOpen={dockOpen}
+          onToggleDock={() => setDockOpen((open) => !open)}
           onShowShortcuts={() => setShortcutsOpen(true)}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <Outliner className={cn('h-full overflow-hidden', compact && 'absolute top-0 bottom-0 left-0 z-30 shadow-2xl', compact && !leftOpen && 'hidden')} />
           <Viewport />
-          <div className={cn('flex h-full min-h-0', compact && 'absolute top-0 right-0 bottom-0 z-30 shadow-2xl', compact && !rightOpen && 'hidden')}>
-            <Inspector />
-          </div>
+          {(!compact || dockOpen) && (
+            <>
+              {!compact && (
+                <DragHandle
+                  axis="x"
+                  label="Resize scene dock"
+                  onDelta={(delta) => setDockWidth((width) => remember(DOCK_WIDTH_KEY, width - delta, DOCK_WIDTH.min, DOCK_WIDTH.max))}
+                />
+              )}
+              <div
+                ref={dockRef}
+                className={cn('flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border bg-[#141820]', compact && 'absolute top-0 right-0 bottom-0 z-30 shadow-2xl')}
+                style={{ width: compact ? Math.min(dockWidth, 420) : dockWidth }}
+              >
+                <div className="min-h-0 shrink-0 overflow-hidden" style={{ height: outlinerHeight }}>
+                  <Outliner className="h-full" />
+                </div>
+                <DragHandle
+                  axis="y"
+                  label="Resize outliner and inspector"
+                  onDelta={(delta) => setOutlinerHeight((height) => remember(OUTLINER_HEIGHT_KEY, height + delta, OUTLINER_HEIGHT.min, OUTLINER_HEIGHT.max))}
+                />
+                <div className="min-h-[140px] flex-1 overflow-hidden">
+                  <Inspector />
+                </div>
+              </div>
+            </>
+          )}
           {showError && (
             <button
               type="button"
@@ -139,8 +186,16 @@ export default function App() {
             </button>
           )}
         </div>
+        {aiOpen && (
+          <DragHandle
+            axis="y"
+            label="Resize AI studio"
+            onDelta={(delta) => setAiHeight((height) => remember(AI_STUDIO_HEIGHT_KEY, height - delta, AI_STUDIO_HEIGHT.min, AI_STUDIO_HEIGHT.max))}
+          />
+        )}
         <AIStudio
           open={aiOpen}
+          height={aiHeight}
           onToggle={() => setAiOpen((open) => {
             const next = !open
             writeAiStudioOpen(browserStorage(), next)
@@ -150,6 +205,45 @@ export default function App() {
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </TooltipProvider>
+  )
+}
+
+function remember(key: string, value: number, min: number, max: number) {
+  const next = clampPanelSize(value, min, max)
+  writePanelSize(browserStorage(), key, next)
+  return next
+}
+
+function DragHandle({ axis, label, onDelta }: { axis: 'x' | 'y'; label: string; onDelta: (delta: number) => void }) {
+  return (
+    <div
+      role="separator"
+      aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
+      aria-label={label}
+      className={cn(
+        'relative z-20 flex shrink-0 items-center justify-center bg-transparent hover:bg-[#8ee0c6]/25',
+        axis === 'x' ? 'w-1.5 cursor-col-resize' : 'h-1.5 cursor-row-resize',
+      )}
+      onPointerDown={(event) => {
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        let last = axis === 'x' ? event.clientX : event.clientY
+        const move = (pointer: PointerEvent) => {
+          const next = axis === 'x' ? pointer.clientX : pointer.clientY
+          onDelta(next - last)
+          last = next
+        }
+        const up = (pointer: PointerEvent) => {
+          event.currentTarget.releasePointerCapture(pointer.pointerId)
+          event.currentTarget.removeEventListener('pointermove', move)
+          event.currentTarget.removeEventListener('pointerup', up)
+        }
+        event.currentTarget.addEventListener('pointermove', move)
+        event.currentTarget.addEventListener('pointerup', up)
+      }}
+    >
+      <div className={cn('bg-border', axis === 'x' ? 'h-full w-px' : 'h-px w-full')} />
+    </div>
   )
 }
 

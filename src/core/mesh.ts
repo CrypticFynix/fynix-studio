@@ -95,6 +95,8 @@ export function buildEditableMesh(geometry: GeometryParams): EditableMesh {
       return buildCylinder(0, geometry.radius, geometry.height, geometry.radialSegments)
     case 'torus':
       return buildTorus(geometry.radius, geometry.tube, geometry.radialSegments, geometry.tubularSegments)
+    case 'pyramid':
+      return buildPyramid(geometry.width, geometry.depth, geometry.height)
   }
 }
 
@@ -297,6 +299,25 @@ function rayTriangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) {
   if (v < 0 || u + v > 1) return null
   const t = dot(ac, qvec) * inv
   return t > EPS ? t : null
+}
+
+function buildPyramid(width: number, depth: number, height: number) {
+  const builder = createBuilder()
+  const y0 = -height / 2
+  const y1 = height / 2
+  const hw = width / 2
+  const hd = depth / 2
+  const frontLeft = builder.add({ x: -hw, y: y0, z: hd })
+  const frontRight = builder.add({ x: hw, y: y0, z: hd })
+  const backRight = builder.add({ x: hw, y: y0, z: -hd })
+  const backLeft = builder.add({ x: -hw, y: y0, z: -hd })
+  const apex = builder.add({ x: 0, y: y1, z: 0 })
+  builder.face([frontLeft, frontRight, backRight, backLeft])
+  builder.face([frontLeft, frontRight, apex])
+  builder.face([frontRight, backRight, apex])
+  builder.face([backRight, backLeft, apex])
+  builder.face([backLeft, frontLeft, apex])
+  return orientOutward(builder.mesh(), () => ({ x: 0, y: 0, z: 0 }))
 }
 
 function buildBox(width: number, height: number, depth: number, widthSegments: number, heightSegments: number, depthSegments: number) {

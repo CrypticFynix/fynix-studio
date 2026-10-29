@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
 import { buildEditableMesh, elementVertexIndices, extrudeFace, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
 import { fail } from './errors.ts'
@@ -656,7 +657,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'create_primitive',
     undoable: true,
-    description: 'Create a parametric mesh. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. Omit transform.position to sit the object on the ground in the next free slot. Rotation is degrees, Y is up, units are meters. Planes lie on the ground (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
+    description: 'Create a parametric mesh: box, sphere, cylinder, cone, pyramid, torus, or plane. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. A pyramid is a square base (width and depth) with an apex (height). Omit transform.position to sit the object on the ground in the next free slot. Rotation is degrees, Y is up, units are meters. Planes lie on the ground (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
     inputSchema: {
       type: 'object',
       required: ['type'],
@@ -886,6 +887,13 @@ export const COMMANDS: CommandDef[] = [
     description: 'Bake the scene to ASCII STL. data.text is the file contents.',
     inputSchema: { type: 'object', properties: {} },
     run: (state) => ({ data: { filename: 'fynix-studio.stl', mime: 'model/stl', text: sceneToStl(state.scene) }, label: 'Export STL' }),
+  },
+  {
+    name: 'export_scene_fbx',
+    undoable: false,
+    description: 'Export visible meshes as ASCII FBX 7.4.0. Hierarchy, local transforms, polygon vertices (last index bitwise-negated), normals, and Phong colors are included. One file unit is one meter. data.text is the file contents. Example filename: fynix-studio.fbx.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => ({ data: { filename: 'fynix-studio.fbx', mime: 'application/x-fbx', text: sceneToFbx(state.scene) }, label: 'Export FBX' }),
   },
   {
     name: 'export_gltf',

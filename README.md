@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.2 adds orbit on middle-click, pan on Shift+middle-click, T/R/S transform keys, and vertex, edge, and face editing. Face extrusion follows the mouse until you click to confirm. The workspace starts empty, and AI Studio stays collapsed until you open it.
+Version 0.4 puts the scene outliner above the inspector in a resizable right dock, adds a pyramid primitive and ASCII FBX export, and keeps the ground grid visible from either side of the floor. Face extrusion still follows the mouse. The workspace starts empty, and AI Studio stays collapsed until you open it.
 
 ## Run it
 
@@ -28,7 +28,7 @@ npm run build
 
 ## What you can do
 
-- Add boxes, spheres, cylinders, cones, tori, and planes. Dimensions stay parametric.
+- Add boxes, spheres, cylinders, cones, pyramids, tori, and planes from the Add menu. Dimensions stay parametric.
 - Move, rotate, and scale with the gizmo (`T` `R` `S`), world or local axes, and optional grid snap.
 - Select a face and press `E` to extrude. Move the mouse along the face normal, then click or press Enter. Escape or right-click cancels. `executeCommand('extrude_face', { id, faceIndex, distance })` still applies that distance immediately.
 - Orbit the view, jump to perspective / top / front / right, and frame the selection with `F`.
@@ -36,7 +36,7 @@ npm run build
 - Edit PBR materials and read world bounds in the inspector.
 - Undo and redo. Dragging the gizmo commits one step when you release it.
 - Load the Robot, Cottage, or Workshop example.
-- Import and export a `.json` scene, or export OBJ, STL, and glTF.
+- Import and export a `.json` scene, or export OBJ, STL, glTF, and ASCII FBX.
 - Type a phrase in AI Studio: “create a table”, “make a circle of 8 pillars”, “stack a red sphere on top of cube_1”, “color selected gold”.
 - Paste a command or a batch. Ask a model once you add an OpenAI-compatible key in the Bridge tab (stored only in this browser).
 

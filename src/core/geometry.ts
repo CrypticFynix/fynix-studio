@@ -49,9 +49,14 @@ export const GEOMETRY_FIELDS: Record<PrimitiveType, GeometryField[]> = {
     { key: 'widthSegments', label: 'Width segments', min: 1, max: 64, step: 1, integer: true },
     { key: 'heightSegments', label: 'Height segments', min: 1, max: 64, step: 1, integer: true },
   ],
+  pyramid: [
+    { key: 'width', label: 'Width', min: 0.01, max: 200, step: 0.05 },
+    { key: 'depth', label: 'Depth', min: 0.01, max: 200, step: 0.05 },
+    { key: 'height', label: 'Height', min: 0.01, max: 200, step: 0.05 },
+  ],
 }
 
-export const PRIMITIVE_TYPES: PrimitiveType[] = ['box', 'sphere', 'cylinder', 'cone', 'torus', 'plane']
+export const PRIMITIVE_TYPES: PrimitiveType[] = ['box', 'sphere', 'cylinder', 'cone', 'pyramid', 'torus', 'plane']
 
 export function defaultGeometry(type: PrimitiveType): GeometryParams {
   switch (type) {
@@ -67,6 +72,8 @@ export function defaultGeometry(type: PrimitiveType): GeometryParams {
       return { type: 'torus', radius: 0.4, tube: 0.15, radialSegments: 16, tubularSegments: 28 }
     case 'plane':
       return { type: 'plane', width: 2, height: 2, widthSegments: 1, heightSegments: 1 }
+    case 'pyramid':
+      return { type: 'pyramid', width: 1, depth: 1, height: 1 }
   }
 }
 
@@ -113,7 +120,24 @@ export function buildGeometry(params: GeometryParams): THREE.BufferGeometry {
       return new THREE.TorusGeometry(params.radius, params.tube, params.radialSegments, params.tubularSegments)
     case 'plane':
       return new THREE.PlaneGeometry(params.width, params.height, params.widthSegments, params.heightSegments)
+    case 'pyramid':
+      return pyramidBuffer(params.width, params.depth, params.height)
   }
+}
+
+function pyramidBuffer(width: number, depth: number, height: number) {
+  const hw = width / 2
+  const hd = depth / 2
+  const y0 = -height / 2
+  const y1 = height / 2
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([-hw, y0, hd, hw, y0, hd, hw, y0, -hd, -hw, y0, -hd, 0, y1, 0], 3),
+  )
+  geometry.setIndex([0, 2, 1, 0, 3, 2, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4])
+  geometry.computeVertexNormals()
+  return geometry
 }
 
 const statsCache = new Map<string, { vertices: number; triangles: number }>()

@@ -1,4 +1,4 @@
-import { Box, Boxes, ChevronDown, ChevronRight, Circle, Cone, Cylinder, Eye, EyeOff, Lock, LockOpen, Square, Torus } from 'lucide-react'
+import { Box, Boxes, ChevronDown, ChevronRight, Circle, Cone, Cylinder, Eye, EyeOff, Lock, LockOpen, Pyramid, Square, Torus } from 'lucide-react'
 import { useState } from 'react'
 import type { PrimitiveType, SceneObject } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
@@ -15,6 +15,7 @@ const ICONS: Record<PrimitiveType, typeof Box> = {
   cone: Cone,
   torus: Torus,
   plane: Square,
+  pyramid: Pyramid,
 }
 
 export function Outliner({ className }: { className?: string }) {
@@ -34,7 +35,7 @@ export function Outliner({ className }: { className?: string }) {
   }
 
   return (
-    <aside className={cn('flex h-full min-h-0 w-[260px] shrink-0 flex-col overflow-hidden border-r border-border bg-[#141820]', className)}>
+    <aside className={cn('flex h-full min-h-0 w-full flex-col overflow-hidden border-b border-border bg-[#141820]', className)}>
       <div className="flex items-center justify-between px-3 pt-3 pb-2">
         <div>
           <div className="text-sm font-medium">Scene</div>

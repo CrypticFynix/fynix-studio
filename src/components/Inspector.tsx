@@ -21,7 +21,7 @@ export function Inspector() {
   const described = summary.objects.find((item) => item.id === primaryId)
 
   return (
-    <aside className="flex h-full min-h-0 w-[300px] shrink-0 flex-col overflow-hidden border-l border-border bg-[#141820]">
+    <aside className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#141820]">
       <div className="px-3 pt-3 pb-2">
         <div className="text-sm font-medium">Inspector</div>
         <div className="text-[11px] text-muted-foreground">
