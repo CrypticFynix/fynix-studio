@@ -11,13 +11,10 @@ import {
   Keyboard,
   LampDesk,
   Magnet,
-  Move,
   PanelRight,
   Plus,
   Pyramid,
   Redo2,
-  RotateCw,
-  Scaling,
   Square,
   Torus,
   Trash2,
@@ -31,6 +28,7 @@ import type { PrimitiveType } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { downloadText } from '../lib/utils.ts'
 import { engine } from '../studio.ts'
+import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
 import { Button } from './ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Separator } from './ui/separator.tsx'
@@ -83,7 +81,7 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.6.2</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.6.3</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -112,21 +110,24 @@ export function Toolbar({
           </DropdownMenuContent>
         </DropdownMenu>
         <Separator orientation="vertical" className="mx-1 h-7" />
-        <IconTip label="Translate (T)">
-          <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Translate" onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
-            <Move />
-          </Button>
-        </IconTip>
-        <IconTip label="Rotate (R)">
-          <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label="Rotate" onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
-            <RotateCw />
-          </Button>
-        </IconTip>
-        <IconTip label="Scale (S)">
-          <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label="Scale" onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
-            <Scaling />
-          </Button>
-        </IconTip>
+        <div className="flex items-center gap-0.5" aria-label="Transform">
+          <span className="hidden px-1 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase sm:inline">Transform</span>
+          <IconTip label="Move (T)">
+            <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Move (T)" aria-pressed={mode === 'translate'} onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
+              <TranslateToolIcon />
+            </Button>
+          </IconTip>
+          <IconTip label="Rotate (R)">
+            <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label="Rotate (R)" aria-pressed={mode === 'rotate'} onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
+              <RotateToolIcon />
+            </Button>
+          </IconTip>
+          <IconTip label="Scale (S)">
+            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label="Scale (S)" aria-pressed={mode === 'scale'} onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
+              <ScaleToolIcon />
+            </Button>
+          </IconTip>
+        </div>
         <IconTip label={snap.view.space === 'world' ? 'World space' : 'Local space'}>
           <Button
             variant="ghost"

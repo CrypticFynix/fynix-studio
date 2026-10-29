@@ -114,6 +114,37 @@ export function FaceModeIcon(props: IconProps) {
   )
 }
 
+export function TranslateToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <CubeWire faint />
+      <path d="M12 13.6V6.4" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M9.3 8.6 12 5.2 14.7 8.6" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </Icon>
+  )
+}
+
+export function RotateToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <CubeWire faint />
+      <path d="M16.6 6.6a6.4 6.4 0 1 1-4.8-2.9" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M11.2 2.2 12.2 5.5 15.2 4.3" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </Icon>
+  )
+}
+
+export function ScaleToolIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <CubeWire faint />
+      <path d="M12 11.4V7.2M12 11.4l3.2-1.7M12 11.4 8.8 9.7" strokeWidth="2" strokeLinecap="round" />
+      <path d="M10.4 7.6 12 5.4 13.6 7.6M14.2 8.6 16.6 9.8 15.2 11.8M9.8 8.6 7.4 9.8 8.8 11.8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="12" cy="12.2" r="1.15" fill="currentColor" stroke="none" />
+    </Icon>
+  )
+}
+
 export function ExtrudeFaceIcon(props: IconProps) {
   return (
     <Icon {...props}>

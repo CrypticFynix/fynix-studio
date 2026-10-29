@@ -4,7 +4,10 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import * as THREE from 'three'
 import { AutoModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
+import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
 import { arrowPointsOutward } from '../lib/gizmoArrows.ts'
+import { IDLE_MARKER_COLOR, SELECTED_MARKER_COLOR, markerSplit } from '../lib/selectionMarkers.ts'
+import { VIEW_AXIS_CANVAS, VIEW_AXIS_COLORS, VIEW_AXIS_FONT, VIEW_AXIS_HIT_RADIUS, VIEW_AXIS_LABEL_RADIUS, VIEW_AXIS_LENGTH, VIEW_AXIS_LINE_WIDTH, VIEW_AXIS_NAMES, axisScreenVector } from '../lib/viewAxis.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
@@ -529,7 +532,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
       {geometry && (
         <>
           <primitive object={hoverRing} />
-          <lineSegments ref={hoverEdge} visible={false} raycast={ignoreRaycast}>
+          <lineSegments ref={hoverEdge} visible={false} renderOrder={11} raycast={ignoreRaycast}>
             <bufferGeometry>
               <bufferAttribute attach="attributes-position" args={[hoverPositions, 3]} />
             </bufferGeometry>
@@ -715,11 +718,11 @@ function MeshOverlay({
   const pointGeo = useRef<THREE.BufferGeometry>(null)
   const faceGeo = useRef<THREE.BufferGeometry>(null)
   const selectedEdgeGeo = useRef<THREE.BufferGeometry>(null)
-  const selectedPoint = useRef<THREE.Mesh>(null)
+  const selectedPointGeo = useRef<THREE.BufferGeometry>(null)
   const faceMesh = useRef<THREE.Mesh>(null)
-  const selectedEdge = useRef<THREE.LineSegments>(null)
   const edgeMat = useRef<THREE.LineBasicMaterial>(null)
   const pointMat = useRef<THREE.PointsMaterial>(null)
+  const selectedPointMat = useRef<THREE.PointsMaterial>(null)
   const selectedRef = useRef(selected)
   const meshRef = useRef(mesh)
   selectedRef.current = selected
@@ -729,25 +732,21 @@ function MeshOverlay({
   const showEdges = markers.edges
 
   const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
-    writeEdges(edgeGeo.current, live)
-    writePoints(pointGeo.current, live)
+    const split = markerSplit(live, current)
+    writeEdges(edgeGeo.current, live, split.idleEdgeIndices)
+    writeEdges(selectedEdgeGeo.current, live, split.selectedEdgeIndices)
+    writePoints(pointGeo.current, live, split.idleVertexIndices)
+    writePoints(selectedPointGeo.current, live, split.selectedVertexIndices)
     const faceVisible = writeSelectedFace(faceGeo.current, live, current)
     if (faceMesh.current) faceMesh.current.visible = faceVisible
-    const edgeVisible = writeSelectedEdge(selectedEdgeGeo.current, live, current)
-    if (selectedEdge.current) selectedEdge.current.visible = edgeVisible
-    const point = selectedPoint.current
-    if (!point) return
-    if (current?.kind === 'vertex' && live.positions[current.index]) {
-      const position = live.positions[current.index]
-      point.position.set(position.x, position.y, position.z)
-      point.visible = true
-    } else point.visible = false
   }
 
   useLayoutEffect(() => {
     paint(mesh, selected)
+    const pointSize = mode === 'vertex' ? 7 : 6
     if (edgeMat.current) edgeMat.current.opacity = mode === 'edge' ? 0.95 : 0.72
-    if (pointMat.current) pointMat.current.size = mode === 'vertex' ? 7 : 6
+    if (pointMat.current) pointMat.current.size = pointSize
+    if (selectedPointMat.current) selectedPointMat.current.size = pointSize
   }, [mesh, mode, selected])
 
   useLayoutEffect(() => {
@@ -761,21 +760,21 @@ function MeshOverlay({
     <group raycast={ignoreRaycast}>
       <lineSegments visible={showEdges} renderOrder={4} raycast={ignoreRaycast}>
         <bufferGeometry ref={edgeGeo} />
-        <lineBasicMaterial ref={edgeMat} color="#111318" transparent depthTest={false} depthWrite={false} />
+        <lineBasicMaterial ref={edgeMat} color={IDLE_MARKER_COLOR} transparent depthTest={false} depthWrite={false} />
+      </lineSegments>
+      <lineSegments visible={showEdges} renderOrder={5} raycast={ignoreRaycast}>
+        <bufferGeometry ref={selectedEdgeGeo} />
+        <lineBasicMaterial color={SELECTED_MARKER_COLOR} transparent depthTest={false} depthWrite={false} />
       </lineSegments>
       <points visible={showPoints} renderOrder={6} raycast={ignoreRaycast}>
         <bufferGeometry ref={pointGeo} />
-        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color="#111318" size={7} sizeAttenuation={false} transparent depthTest={false} />
+        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color={IDLE_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={false} />
       </points>
-      <mesh ref={selectedPoint} visible={false} raycast={ignoreRaycast}>
-        <sphereGeometry args={[0.035, 10, 8]} />
-        <meshBasicMaterial color="#8ee0c6" depthTest={false} />
-      </mesh>
-      <lineSegments ref={selectedEdge} visible={false} raycast={ignoreRaycast}>
-        <bufferGeometry ref={selectedEdgeGeo} />
-        <lineBasicMaterial color="#8ee0c6" depthTest={false} />
-      </lineSegments>
-      <mesh ref={faceMesh} visible={false} raycast={ignoreRaycast}>
+      <points visible={showPoints} renderOrder={9} raycast={ignoreRaycast}>
+        <bufferGeometry ref={selectedPointGeo} />
+        <pointsMaterial ref={selectedPointMat} map={vertexMarkerTexture} color={SELECTED_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={false} />
+      </points>
+      <mesh ref={faceMesh} visible={false} renderOrder={3} raycast={ignoreRaycast}>
         <bufferGeometry ref={faceGeo} />
         <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
@@ -792,34 +791,26 @@ function ensurePositions(geometry: THREE.BufferGeometry, floats: number) {
   return attribute
 }
 
-function writeEdges(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, push = 0) {
+function writeEdges(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, indices: number[]) {
   if (!geometry) return
   const edges = meshEdges(mesh)
-  const attribute = ensurePositions(geometry, Math.max(edges.length, 1) * 6)
+  const attribute = ensurePositions(geometry, Math.max(indices.length, 1) * 6)
   const array = attribute.array as Float32Array
-  const center = mesh.positions.reduce(
-    (sum, position) => ({ x: sum.x + position.x, y: sum.y + position.y, z: sum.z + position.z }),
-    { x: 0, y: 0, z: 0 },
-  )
-  const count = Math.max(mesh.positions.length, 1)
-  center.x /= count
-  center.y /= count
-  center.z /= count
   let offset = 0
-  for (const edge of edges) {
-    const a = mesh.positions[edge.a]
-    const b = mesh.positions[edge.b]
-    const mid = { x: (a.x + b.x) / 2 - center.x, y: (a.y + b.y) / 2 - center.y, z: (a.z + b.z) / 2 - center.z }
-    const length = Math.hypot(mid.x, mid.y, mid.z) || 1
-    const scale = push / length
-    array[offset++] = a.x + mid.x * scale
-    array[offset++] = a.y + mid.y * scale
-    array[offset++] = a.z + mid.z * scale
-    array[offset++] = b.x + mid.x * scale
-    array[offset++] = b.y + mid.y * scale
-    array[offset++] = b.z + mid.z * scale
+  for (const index of indices) {
+    const edge = edges[index]
+    const a = edge ? mesh.positions[edge.a] : undefined
+    const b = edge ? mesh.positions[edge.b] : undefined
+    if (!a || !b) continue
+    array[offset++] = a.x
+    array[offset++] = a.y
+    array[offset++] = a.z
+    array[offset++] = b.x
+    array[offset++] = b.y
+    array[offset++] = b.z
   }
   attribute.needsUpdate = true
+  geometry.setDrawRange(0, offset / 3)
   geometry.computeBoundingSphere()
 }
 
@@ -832,7 +823,7 @@ function createVertexMarkerTexture() {
   const context = canvas.getContext('2d')
   if (context) {
     context.clearRect(0, 0, 64, 64)
-    context.fillStyle = '#111318'
+    context.fillStyle = '#ffffff'
     context.beginPath()
     context.arc(32, 32, 24, 0, Math.PI * 2)
     context.fill()
@@ -842,17 +833,20 @@ function createVertexMarkerTexture() {
   return texture
 }
 
-function writePoints(geometry: THREE.BufferGeometry | null, mesh: EditableMesh) {
+function writePoints(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, indices: number[]) {
   if (!geometry) return
-  const attribute = ensurePositions(geometry, Math.max(mesh.positions.length, 1) * 3)
+  const attribute = ensurePositions(geometry, Math.max(indices.length, 1) * 3)
   const array = attribute.array as Float32Array
   let offset = 0
-  for (const position of mesh.positions) {
+  for (const index of indices) {
+    const position = mesh.positions[index]
+    if (!position) continue
     array[offset++] = position.x
     array[offset++] = position.y
     array[offset++] = position.z
   }
   attribute.needsUpdate = true
+  geometry.setDrawRange(0, offset / 3)
   geometry.computeBoundingSphere()
 }
 
@@ -879,28 +873,6 @@ function writeSelectedFace(
   }
   attribute.needsUpdate = true
   geometry.computeBoundingSphere()
-  return true
-}
-
-function writeSelectedEdge(
-  geometry: THREE.BufferGeometry | null,
-  mesh: EditableMesh,
-  selected: { kind: SubElementKind; index: number } | null,
-) {
-  if (!geometry || selected?.kind !== 'edge') return false
-  const edge = meshEdges(mesh)[selected.index]
-  if (!edge) return false
-  const attribute = ensurePositions(geometry, 6)
-  const a = mesh.positions[edge.a]
-  const b = mesh.positions[edge.b]
-  const array = attribute.array as Float32Array
-  array[0] = a.x
-  array[1] = a.y
-  array[2] = a.z
-  array[3] = b.x
-  array[4] = b.y
-  array[5] = b.z
-  attribute.needsUpdate = true
   return true
 }
 
@@ -1248,8 +1220,6 @@ const axisDirections = [
   new THREE.Vector3(0, 1, 0),
   new THREE.Vector3(0, 0, 1),
 ]
-const axisColors = ['#ef4444', '#22c55e', '#3b82f6']
-const axisNames = ['X', 'Y', 'Z']
 const axisEnds: Array<{ x: number; y: number; axis: number; sign: 1 | -1 }> = []
 
 function ViewAxisGizmo() {
@@ -1263,15 +1233,16 @@ function ViewAxisGizmo() {
   return (
     <canvas
       ref={ref}
-      width={96}
-      height={96}
+      width={VIEW_AXIS_CANVAS}
+      height={VIEW_AXIS_CANVAS}
       aria-label="View orientation"
-      className="pointer-events-auto h-16 w-16"
+      className="pointer-events-auto h-32 w-32"
       onPointerDown={(event) => {
         event.stopPropagation()
-        const rect = event.currentTarget.getBoundingClientRect()
-        const x = ((event.clientX - rect.left) / rect.width) * 96
-        const y = ((event.clientY - rect.top) / rect.height) * 96
+        const canvas = event.currentTarget
+        const rect = canvas.getBoundingClientRect()
+        const x = ((event.clientX - rect.left) / rect.width) * canvas.width
+        const y = ((event.clientY - rect.top) / rect.height) * canvas.height
         const hit = nearestAxisEnd(x, y)
         if (!hit) return
         axisViewRequest.direction = axisDirections[hit.axis].clone().multiplyScalar(hit.sign)
@@ -1292,16 +1263,16 @@ function ViewAxisBridge() {
     context.clearRect(0, 0, canvas.width, canvas.height)
     axisEnds.length = 0
     const center = canvas.width / 2
-    const length = 34
     origin.copy(controls.target).project(camera)
     const projected = axisDirections.map((direction) => {
       tip.copy(controls.target).add(direction).project(camera)
-      return { x: (tip.x - origin.x) * length, y: (origin.y - tip.y) * length, depth: tip.z - origin.z }
+      const screen = axisScreenVector(tip.x - origin.x, origin.y - tip.y, tip.z - origin.z, VIEW_AXIS_LENGTH)
+      return { x: screen.x, y: screen.y, depth: tip.z - origin.z }
     })
     const order = [0, 1, 2].sort((a, b) => projected[b].depth - projected[a].depth)
     for (const index of order) {
       const point = projected[index]
-      drawAxis(context, center, point.x, point.y, axisColors[index], axisNames[index], point.depth, index)
+      drawAxis(context, center, point.x, point.y, VIEW_AXIS_COLORS[index], VIEW_AXIS_NAMES[index], point.depth, index)
     }
   })
   return null
@@ -1318,30 +1289,53 @@ function drawAxis(
   index: number,
 ) {
   const front = depth < 0
+  const negX = center - x * 0.62
+  const negY = center - y * 0.62
+  context.lineCap = 'round'
   context.strokeStyle = color
-  context.globalAlpha = front ? 1 : 0.4
-  context.lineWidth = 2
+  context.globalAlpha = front ? 0.28 : 0.14
+  context.lineWidth = VIEW_AXIS_LINE_WIDTH
   context.beginPath()
-  context.moveTo(center - x * 0.35, center - y * 0.35)
+  context.moveTo(center, center)
+  context.lineTo(negX, negY)
+  context.stroke()
+  context.globalAlpha = front ? 1 : 0.42
+  context.beginPath()
+  context.moveTo(center, center)
   context.lineTo(center + x, center + y)
   context.stroke()
-  context.globalAlpha = 1
   context.fillStyle = color
-  context.font = '700 13px sans-serif'
+  context.globalAlpha = front ? 0.45 : 0.22
+  context.beginPath()
+  context.arc(negX, negY, 4.5, 0, Math.PI * 2)
+  context.fill()
+  const labelX = center + x * 1.22
+  const labelY = center + y * 1.22
+  context.globalAlpha = front ? 1 : 0.62
+  context.beginPath()
+  context.arc(labelX, labelY, VIEW_AXIS_LABEL_RADIUS, 0, Math.PI * 2)
+  context.fill()
+  context.lineWidth = 2
+  context.strokeStyle = 'rgba(255,255,255,0.92)'
+  context.stroke()
+  context.globalAlpha = 1
+  context.font = VIEW_AXIS_FONT
   context.textAlign = 'center'
   context.textBaseline = 'middle'
-  const labelX = center + x * 1.32
-  const labelY = center + y * 1.32
-  context.fillText(label, labelX, labelY)
+  context.lineWidth = 4
+  context.strokeStyle = '#071018'
+  context.strokeText(label, labelX, labelY + 0.5)
+  context.fillStyle = '#ffffff'
+  context.fillText(label, labelX, labelY + 0.5)
   axisEnds.push({ x: labelX, y: labelY, axis: index, sign: 1 })
-  axisEnds.push({ x: center - x * 0.72, y: center - y * 0.72, axis: index, sign: -1 })
+  axisEnds.push({ x: negX, y: negY, axis: index, sign: -1 })
 }
 
 function nearestAxisEnd(x: number, y: number) {
   let best: { axis: number; sign: 1 | -1; distance: number } | null = null
   for (const end of axisEnds) {
     const distance = Math.hypot(end.x - x, end.y - y)
-    if (distance > 16) continue
+    if (distance > VIEW_AXIS_HIT_RADIUS) continue
     if (!best || distance < best.distance) best = { axis: end.axis, sign: end.sign, distance }
   }
   return best
@@ -1399,14 +1393,27 @@ function radialSpread(position: THREE.BufferAttribute, axis: number, max: number
   return count === 0 ? Infinity : total / count
 }
 
-function patchGizmoArrows(node: THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void }) {
+function patchGizmoArrows(node: THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void; mode?: string }) {
   if (node.userData.arrowsPatched) return
   const original = node.updateMatrixWorld.bind(node)
   node.updateMatrixWorld = (force?: boolean) => {
     original(force)
     pointGizmoArrowsOutward(node)
+    hideExtraGizmoHandles(node)
   }
   node.userData.arrowsPatched = true
+  hideExtraGizmoHandles(node)
+  node.traverse((object) => {
+    if (object.renderOrder > 8) object.renderOrder = 8
+  })
+}
+
+function hideExtraGizmoHandles(node: THREE.Object3D & { mode?: string }) {
+  const mode = node.mode === 'rotate' || node.mode === 'scale' ? node.mode : 'translate'
+  const hidden = new Set(gizmoHandlePolicy(mode).hidden)
+  node.traverse((object) => {
+    if (hidden.has(object.name)) object.visible = false
+  })
 }
 
 function CameraRig() {
