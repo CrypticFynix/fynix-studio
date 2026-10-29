@@ -52,6 +52,18 @@ function CubeWire({ faint = false }: { faint?: boolean }) {
   )
 }
 
+export function EditModeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d={ISO_CUBE_SHELL} />
+      <path d={ISO_CUBE_INNER} />
+      {ISO_CUBE_VERTICES.map((vertex) => (
+        <circle key={`${vertex.x}-${vertex.y}`} cx={vertex.x} cy={vertex.y} r="1.15" fill="currentColor" stroke="none" />
+      ))}
+    </Icon>
+  )
+}
+
 export function ObjectModeIcon(props: IconProps) {
   return (
     <Icon {...props}>

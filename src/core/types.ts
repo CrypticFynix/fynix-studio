@@ -120,6 +120,7 @@ export type SceneState = {
 
 export type TransformMode = 'translate' | 'rotate' | 'scale'
 export type SelectionMode = 'object' | 'auto' | 'vertex' | 'edge' | 'face'
+export type EditorMode = 'object' | 'edit'
 export type CoordinateSpace = 'world' | 'local'
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'right'
 
@@ -131,6 +132,7 @@ export type ViewState = {
   transformMode: TransformMode
   space: CoordinateSpace
   gridSnap: boolean
+  editorMode: EditorMode
   selectionMode: SelectionMode
   snapTranslation: number
   snapRotation: number
@@ -204,6 +206,7 @@ export type SceneSummary = {
   objectCount: number
   selectedIds: string[]
   primarySelection: string | null
+  editorMode: EditorMode
   selectionMode: SelectionMode
   subSelection: (SubSelection & { label: string }) | null
   objects: ObjectSummary[]
@@ -248,7 +251,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.5.0'
+  version: '0.6.0'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -266,6 +269,7 @@ export function createInitialView(): ViewState {
     transformMode: 'translate',
     space: 'world',
     gridSnap: false,
+    editorMode: 'object',
     selectionMode: 'object',
     snapTranslation: 0.5,
     snapRotation: 15,

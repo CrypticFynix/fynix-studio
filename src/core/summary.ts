@@ -15,6 +15,7 @@ export function summarize(scene: SceneState, view?: ViewState): SceneSummary {
     objectCount: objects.length,
     selectedIds,
     primarySelection: selectedIds[selectedIds.length - 1] ?? null,
+    editorMode: view?.editorMode ?? 'object',
     selectionMode: view?.selectionMode ?? 'object',
     subSelection: sub && scene.objects[sub.objectId] ? { ...sub, label: `${sub.kind} #${sub.index}` } : null,
     objects,

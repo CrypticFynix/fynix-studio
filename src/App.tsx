@@ -92,6 +92,12 @@ export default function App() {
         engine.execute('delete_object', {}, { source: 'human' })
         return
       }
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        const editing = engine.getView().editorMode === 'edit'
+        engine.execute('set_editor_mode', { mode: editing ? 'object' : 'edit' }, { source: 'human' })
+        return
+      }
       const transform = transformModeForKey(key)
       if (transform) engine.execute('set_transform_mode', { mode: transform }, { source: 'human' })
       const selectionMode = selectionModeForKey(event.key)

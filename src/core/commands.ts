@@ -225,20 +225,23 @@ function deleteObject(state: AppState, args: Record<string, unknown>): HandlerRe
   for (const id of all) delete state.scene.objects[id]
   state.scene.selection = state.scene.selection.filter((id) => state.scene.objects[id])
   if (state.scene.subSelection && !state.scene.objects[state.scene.subSelection.objectId]) state.scene.subSelection = null
+  releaseEditUnlessMesh(state)
   return { data: { ids: all }, label: names.length === 1 ? `Delete ${names[0]}` : `Delete ${all.length} objects` }
 }
 
 function selectObject(state: AppState, args: Record<string, unknown>): HandlerResult {
   if (args.mode === 'clear' || args.target === 'none') {
-    if (state.scene.selection.length === 0 && !state.scene.subSelection) return { silent: true }
+    if (state.scene.selection.length === 0 && !state.scene.subSelection && state.view.editorMode === 'object') return { silent: true }
     state.scene.selection = []
     state.scene.subSelection = null
+    releaseEditUnlessMesh(state)
     return { label: 'Clear selection', data: { ids: [] } }
   }
   if (args.target === 'all') {
     state.scene.selection = Object.values(state.scene.objects)
       .sort((a, b) => a.createdIndex - b.createdIndex)
       .map((obj) => obj.id)
+    releaseEditUnlessMesh(state)
     return { label: 'Select all', data: { ids: state.scene.selection } }
   }
   const tokens = typeof args.id === 'string'
@@ -265,6 +268,7 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
     state.scene.selection = [...next]
   } else fail('Selection mode must be replace, add, remove, toggle, or clear.')
   if (state.scene.subSelection && !state.scene.selection.includes(state.scene.subSelection.objectId)) state.scene.subSelection = null
+  releaseEditUnlessMesh(state)
   return { label: 'Select', data: { ids: [...state.scene.selection] } }
 }
 
@@ -449,6 +453,7 @@ function groupObjects(state: AppState, args: Record<string, unknown>): HandlerRe
     if (world) setLocalFromWorldMatrix(state.scene, objectId, world)
   }
   state.scene.selection = [id]
+  releaseEditUnlessMesh(state)
   return { data: { id, childIds: ids }, label: `Group ${name}` }
 }
 
@@ -465,6 +470,7 @@ function clearScene(state: AppState): HandlerResult {
   state.scene.selection = []
   state.scene.subSelection = null
   state.scene.nextIndex = 1
+  releaseEditUnlessMesh(state)
   return { label: 'Clear scene', data: { objectCount: 0 } }
 }
 
@@ -543,6 +549,7 @@ function loadPreset(state: AppState, args: Record<string, unknown>): HandlerResu
     def.run(temp, command.args ?? {})
   }
   state.scene = temp.scene
+  releaseEditUnlessMesh(state)
   return {
     data: { name, objectCount: Object.keys(temp.scene.objects).length, selectedIds: temp.scene.selection },
     label: `Load ${preset.label}`,
@@ -585,6 +592,8 @@ function selectSubElement(state: AppState, args: Record<string, unknown>): Handl
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`${kind} #${index} is outside 0..${count - 1}.`)
   state.scene.selection = [obj.id]
   state.scene.subSelection = { objectId: obj.id, kind, index }
+  state.view.editorMode = 'edit'
+  if (state.view.selectionMode === 'object') state.view.selectionMode = kind
   return { label: `Select ${obj.name} ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
 }
 
@@ -642,15 +651,64 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
   return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex, distance } }
 }
 
+function releaseEditUnlessMesh(state: AppState) {
+  if (state.view.editorMode !== 'edit') return
+  const id = state.scene.selection[state.scene.selection.length - 1]
+  const obj = id ? state.scene.objects[id] : undefined
+  if (obj?.kind === 'mesh' && obj.mesh) return
+  state.view.editorMode = 'object'
+  state.view.selectionMode = 'object'
+  state.scene.subSelection = null
+}
+
+function editableMeshSelection(state: AppState, id?: string) {
+  const token = id ?? state.scene.selection[state.scene.selection.length - 1]
+  if (!token) fail('Select an object before entering Edit mode.')
+  const obj = resolveObject(state.scene, token)
+  if (obj.kind !== 'mesh' || !obj.mesh) fail('Edit mode needs a mesh. Select a mesh first.')
+  if (obj.locked) fail(`${obj.name} is locked. Unlock it before editing.`)
+  return obj
+}
+
+function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const mode = args.mode
+  if (mode !== 'object' && mode !== 'edit') fail('mode must be object or edit.')
+  if (mode === 'object') {
+    if (state.view.editorMode === 'object' && state.view.selectionMode === 'object' && !state.scene.subSelection) {
+      return { silent: true, data: { mode } }
+    }
+    state.view.editorMode = 'object'
+    state.view.selectionMode = 'object'
+    state.scene.subSelection = null
+    return { label: 'Object mode', data: { mode } }
+  }
+  const obj = editableMeshSelection(state, typeof args.id === 'string' ? args.id : undefined)
+  state.scene.selection = [obj.id]
+  state.view.editorMode = 'edit'
+  if (state.view.selectionMode === 'object') state.view.selectionMode = 'auto'
+  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) state.scene.subSelection = null
+  return { label: `Edit ${obj.name}`, data: { mode: 'edit', id: obj.id } }
+}
+
 function setSelectionMode(state: AppState, args: Record<string, unknown>): HandlerResult {
   const mode = args.mode
   if (mode !== 'object' && mode !== 'auto' && mode !== 'vertex' && mode !== 'edge' && mode !== 'face') {
     fail('mode must be object, auto, vertex, edge, or face.')
   }
-  if (state.view.selectionMode === mode) return { silent: true, data: { mode } }
+  if (mode === 'object') {
+    if (state.view.editorMode === 'object' && state.view.selectionMode === 'object') return { silent: true, data: { mode } }
+    state.view.editorMode = 'object'
+    state.view.selectionMode = 'object'
+    state.scene.subSelection = null
+    return { label: 'Object mode', data: { mode } }
+  }
+  if (state.view.editorMode === 'edit' && state.view.selectionMode === mode) return { silent: true, data: { mode } }
+  const obj = editableMeshSelection(state)
+  state.scene.selection = [obj.id]
+  state.view.editorMode = 'edit'
   state.view.selectionMode = mode
-  if (mode === 'object') state.scene.subSelection = null
-  return { label: `Select ${mode}`, data: { mode } }
+  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) state.scene.subSelection = null
+  return { label: `Select ${mode}`, data: { mode, id: obj.id } }
 }
 
 export const COMMANDS: CommandDef[] = [
@@ -955,9 +1013,23 @@ export const COMMANDS: CommandDef[] = [
     run: (state) => ({ data: summarize(state.scene, state.view), label: 'Scene summary' }),
   },
   {
+    name: 'set_editor_mode',
+    undoable: false,
+    description: 'Switch between object mode and edit mode. Edit mode requires a selected mesh (or pass id) and reveals vertex, edge, face, and extrude tools. Object mode selects and transforms whole objects. Tab toggles. This is view state and is not undone. Example: {"mode":"edit","id":"cube_1"}.',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: {
+        mode: { type: 'string', enum: ['object', 'edit'] },
+        id: idSchema,
+      },
+    },
+    run: setEditorMode,
+  },
+  {
     name: 'set_selection_mode',
     undoable: false,
-    description: 'Choose how the viewport picks elements. object (key 1) selects whole objects. auto (key 2) picks the nearest vertex, edge, or face under the cursor. vertex, edge, and face lock the filter (keys 3, 4, and 5).',
+    description: 'Choose how Edit mode picks elements. object (key 1) returns to Object mode. auto (key 2), vertex (3), edge (4), and face (5) enter Edit mode on the selected mesh. Refuses if no mesh is selected.',
     inputSchema: { type: 'object', required: ['mode'], properties: { mode: { type: 'string', enum: ['object', 'auto', 'vertex', 'edge', 'face'] } } },
     run: setSelectionMode,
   },

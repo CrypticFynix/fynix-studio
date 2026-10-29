@@ -2,7 +2,8 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { AutoModeIcon, EdgeModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { AutoModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
@@ -116,8 +117,8 @@ export function Viewport() {
         <directionalLight position={[-6, 4, -3]} intensity={0.45} color="#9eb6ff" />
         <StageGuides />
         <SceneNodes parentId={null} />
-        <SelectionBounds ids={summary.selectedIds} />
-        {snap.view.selectionMode === 'object' ? <Gizmo /> : <SubGizmo />}
+        <SelectionBounds ids={snap.view.editorMode === 'object' ? summary.selectedIds : []} />
+        {snap.view.editorMode === 'object' ? <Gizmo /> : <SubGizmo />}
         <OrbitControls
           makeDefault
           enableDamping
@@ -485,7 +486,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           onClick={(event) => {
             event.stopPropagation()
             if (gizmoBlocksPicking() || isExtruding()) return
-            if (snap.view.selectionMode === 'object') {
+            if (snap.view.editorMode === 'object') {
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
             }
@@ -532,7 +533,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           </lineSegments>
         </>
       )}
-      {object.mesh && selected && snap.view.selectionMode !== 'object' && (
+      {object.mesh && selected && snap.view.editorMode === 'edit' && (
         <MeshOverlay
           objectId={object.id}
           mesh={object.mesh}
@@ -598,59 +599,105 @@ function SelectionBar() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
   const owner = sub ? snap.scene.objects[sub.objectId] : undefined
-  const modes: Array<{ mode: SelectionMode; label: string; key: string; icon: typeof ObjectModeIcon }> = [
-    { mode: 'object', label: 'Object', key: '1', icon: ObjectModeIcon },
+  const editing = subObjectToolsVisible(snap.view.editorMode)
+  const primaryId = snap.scene.selection[snap.scene.selection.length - 1]
+  const primary = primaryId ? snap.scene.objects[primaryId] : undefined
+  const canEdit = Boolean(primary?.kind === 'mesh' && primary.mesh && !primary.locked)
+  const modes: Array<{ mode: Exclude<SelectionMode, 'object'>; label: string; key: string; icon: typeof ObjectModeIcon }> = [
     { mode: 'auto', label: 'Auto', key: '2', icon: AutoModeIcon },
     { mode: 'vertex', label: 'Vertex', key: '3', icon: VertexModeIcon },
     { mode: 'edge', label: 'Edge', key: '4', icon: EdgeModeIcon },
     { mode: 'face', label: 'Face', key: '5', icon: FaceModeIcon },
   ]
+  const status = snap.view.editorMode === 'object'
+    ? 'Object mode'
+    : owner && sub
+      ? `Edit · ${owner.name} › ${sub.kind[0].toUpperCase()}${sub.kind.slice(1)} #${sub.index}`
+      : `Edit · ${snap.view.selectionMode} · nothing selected`
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex items-start justify-between gap-3 px-3">
       <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
         <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
-          {modes.map((item) => {
-            const active = snap.view.selectionMode === item.mode
-            return (
-              <Tooltip key={item.mode}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`${item.label} (${item.key})`}
-                    aria-pressed={active}
-                    className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
-                    onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
-                  >
-                    <item.icon className="size-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>{item.label} ({item.key})</TooltipContent>
-              </Tooltip>
-            )
-          })}
-        </div>
-        <div className="h-6 w-px bg-white/20" aria-hidden />
-        <div className="flex items-center rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label="Extrude Face (E)"
-                disabled={sub?.kind !== 'face'}
-                className="grid size-8 place-items-center rounded-full text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
-                onClick={() => {
-                  if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
-                }}
+                aria-label="Object (1)"
+                aria-pressed={snap.view.editorMode === 'object'}
+                className={`grid size-8 place-items-center rounded-full ${snap.view.editorMode === 'object' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => engine.execute('set_editor_mode', { mode: 'object' }, { source: 'human' })}
               >
-                <ExtrudeFaceIcon className="size-4" />
+                <ObjectModeIcon className="size-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent>Extrude Face (E)</TooltipContent>
+            <TooltipContent>Object (1)</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="inline-flex">
+                <button
+                  type="button"
+                  aria-label={canEdit || editing ? 'Edit (Tab)' : 'Select a mesh before Edit mode'}
+                  aria-pressed={editing}
+                  disabled={!canEdit && !editing}
+                  className={`grid size-8 place-items-center rounded-full ${editing ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'} disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent`}
+                  onClick={() => engine.execute('set_editor_mode', { mode: 'edit' }, { source: 'human' })}
+                >
+                  <EditModeIcon className="size-4" />
+                </button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{canEdit || editing ? 'Edit (Tab)' : 'Select a mesh before Edit mode'}</TooltipContent>
           </Tooltip>
         </div>
+        {editing && (
+          <>
+            <div className="h-6 w-px bg-white/20" aria-hidden />
+            <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
+              {modes.map((item) => {
+                const active = snap.view.selectionMode === item.mode
+                return (
+                  <Tooltip key={item.mode}>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`${item.label} (${item.key})`}
+                        aria-pressed={active}
+                        className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                        onClick={() => engine.execute('set_selection_mode', { mode: item.mode }, { source: 'human' })}
+                      >
+                        <item.icon className="size-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent>{item.label} ({item.key})</TooltipContent>
+                  </Tooltip>
+                )
+              })}
+            </div>
+            <div className="h-6 w-px bg-white/20" aria-hidden />
+            <div className="flex items-center rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Extrude Face (E)"
+                    disabled={sub?.kind !== 'face'}
+                    className="grid size-8 place-items-center rounded-full text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
+                    onClick={() => {
+                      if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
+                    }}
+                  >
+                    <ExtrudeFaceIcon className="size-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Extrude Face (E)</TooltipContent>
+              </Tooltip>
+            </div>
+          </>
+        )}
       </div>
       <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#e7edf6] backdrop-blur">
-        {owner && sub ? `Selected: ${owner.name} › ${sub.kind[0].toUpperCase()}${sub.kind.slice(1)} #${sub.index}` : snap.view.selectionMode === 'object' ? 'Object mode' : `${snap.view.selectionMode} mode`}
+        {status}
       </div>
     </div>
   )
@@ -668,6 +715,7 @@ function MeshOverlay({
   selected: { kind: SubElementKind; index: number } | null
 }) {
   const edgeGeo = useRef<THREE.BufferGeometry>(null)
+  const edgeHaloGeo = useRef<THREE.BufferGeometry>(null)
   const pointGeo = useRef<THREE.BufferGeometry>(null)
   const faceGeo = useRef<THREE.BufferGeometry>(null)
   const selectedEdgeGeo = useRef<THREE.BufferGeometry>(null)
@@ -680,11 +728,13 @@ function MeshOverlay({
   const meshRef = useRef(mesh)
   selectedRef.current = selected
   meshRef.current = mesh
-  const showPoints = mode === 'vertex' || mode === 'auto'
-  const showEdges = mode === 'edge' || mode === 'auto' || mode === 'vertex' || mode === 'face'
+  const markers = markerVisibility(mode === 'object' ? 'object' : 'edit', mode)
+  const showPoints = markers.vertices
+  const showEdges = markers.edges
 
   const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
-    writeEdges(edgeGeo.current, live)
+    writeEdges(edgeHaloGeo.current, live, 0.012)
+    writeEdges(edgeGeo.current, live, 0)
     writePoints(pointGeo.current, live)
     const faceVisible = writeSelectedFace(faceGeo.current, live, current)
     if (faceMesh.current) faceMesh.current.visible = faceVisible
@@ -701,11 +751,8 @@ function MeshOverlay({
 
   useLayoutEffect(() => {
     paint(mesh, selected)
-    if (edgeMat.current) edgeMat.current.opacity = mode === 'edge' ? 0.95 : mode === 'vertex' ? 0.28 : 0.5
-    if (pointMat.current) {
-      pointMat.current.size = mode === 'vertex' ? 9 : 6
-      pointMat.current.color.set(mode === 'vertex' ? '#ffffff' : '#d5deea')
-    }
+    if (edgeMat.current) edgeMat.current.opacity = mode === 'edge' ? 0.95 : 0.72
+    if (pointMat.current) pointMat.current.size = mode === 'vertex' ? 7 : 6
   }, [mesh, mode, selected])
 
   useLayoutEffect(() => {
@@ -717,13 +764,17 @@ function MeshOverlay({
 
   return (
     <group raycast={ignoreRaycast}>
-      <lineSegments visible={showEdges} raycast={ignoreRaycast}>
-        <bufferGeometry ref={edgeGeo} />
-        <lineBasicMaterial ref={edgeMat} color="#d5deea" transparent opacity={0.85} depthTest={false} depthWrite={false} />
+      <lineSegments visible={showEdges} renderOrder={3} raycast={ignoreRaycast}>
+        <bufferGeometry ref={edgeHaloGeo} />
+        <lineBasicMaterial color="#f4f6fa" transparent opacity={0.95} depthTest={false} depthWrite={false} />
       </lineSegments>
-      <points visible={showPoints} raycast={ignoreRaycast}>
+      <lineSegments visible={showEdges} renderOrder={4} raycast={ignoreRaycast}>
+        <bufferGeometry ref={edgeGeo} />
+        <lineBasicMaterial ref={edgeMat} color="#14181f" transparent opacity={0.95} depthTest={false} depthWrite={false} />
+      </lineSegments>
+      <points visible={showPoints} renderOrder={6} raycast={ignoreRaycast}>
         <bufferGeometry ref={pointGeo} />
-        <pointsMaterial ref={pointMat} color="#ffffff" size={9} sizeAttenuation={false} depthTest={false} />
+        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color="#ffffff" size={7} sizeAttenuation={false} transparent depthTest={false} />
       </points>
       <mesh ref={selectedPoint} visible={false} raycast={ignoreRaycast}>
         <sphereGeometry args={[0.035, 10, 8]} />
@@ -750,24 +801,58 @@ function ensurePositions(geometry: THREE.BufferGeometry, floats: number) {
   return attribute
 }
 
-function writeEdges(geometry: THREE.BufferGeometry | null, mesh: EditableMesh) {
+function writeEdges(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, push = 0) {
   if (!geometry) return
   const edges = meshEdges(mesh)
   const attribute = ensurePositions(geometry, Math.max(edges.length, 1) * 6)
   const array = attribute.array as Float32Array
+  const center = mesh.positions.reduce(
+    (sum, position) => ({ x: sum.x + position.x, y: sum.y + position.y, z: sum.z + position.z }),
+    { x: 0, y: 0, z: 0 },
+  )
+  const count = Math.max(mesh.positions.length, 1)
+  center.x /= count
+  center.y /= count
+  center.z /= count
   let offset = 0
   for (const edge of edges) {
     const a = mesh.positions[edge.a]
     const b = mesh.positions[edge.b]
-    array[offset++] = a.x
-    array[offset++] = a.y
-    array[offset++] = a.z
-    array[offset++] = b.x
-    array[offset++] = b.y
-    array[offset++] = b.z
+    const mid = { x: (a.x + b.x) / 2 - center.x, y: (a.y + b.y) / 2 - center.y, z: (a.z + b.z) / 2 - center.z }
+    const length = Math.hypot(mid.x, mid.y, mid.z) || 1
+    const scale = push / length
+    array[offset++] = a.x + mid.x * scale
+    array[offset++] = a.y + mid.y * scale
+    array[offset++] = a.z + mid.z * scale
+    array[offset++] = b.x + mid.x * scale
+    array[offset++] = b.y + mid.y * scale
+    array[offset++] = b.z + mid.z * scale
   }
   attribute.needsUpdate = true
   geometry.computeBoundingSphere()
+}
+
+const vertexMarkerTexture = createVertexMarkerTexture()
+
+function createVertexMarkerTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const context = canvas.getContext('2d')
+  if (context) {
+    context.clearRect(0, 0, 64, 64)
+    context.fillStyle = '#f4f6fa'
+    context.beginPath()
+    context.arc(32, 32, 30, 0, Math.PI * 2)
+    context.fill()
+    context.fillStyle = '#111318'
+    context.beginPath()
+    context.arc(32, 32, 16, 0, Math.PI * 2)
+    context.fill()
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.needsUpdate = true
+  return texture
 }
 
 function writePoints(geometry: THREE.BufferGeometry | null, mesh: EditableMesh) {
@@ -1065,13 +1150,14 @@ function ScreenSubPicker() {
   useEffect(() => {
     const dom = gl.domElement
     const pick = (event: PointerEvent, allowButton = false) => {
-      const mode = engine.getView().selectionMode
+      const view = engine.getView()
+      const mode = view.selectionMode
       const scene = engine.getScene()
       const id = scene.selection[scene.selection.length - 1]
       const object = id ? scene.objects[id] : undefined
       const node = id ? getNode(id) : undefined
       const painter = id ? subHoverPainters.get(id) : undefined
-      if (!object?.mesh || !node || mode === 'object' || shouldSkipHover(id ?? '') || (!allowButton && event.buttons !== 0)) {
+      if (!object?.mesh || !node || view.editorMode !== 'edit' || mode === 'object' || shouldSkipHover(id ?? '') || (!allowButton && event.buttons !== 0)) {
         stickyPick = null
         painter?.hide()
         return null
