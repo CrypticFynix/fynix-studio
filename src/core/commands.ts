@@ -237,10 +237,12 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
     return { label: 'Clear selection', data: { ids: [] } }
   }
   if (args.target === 'all') {
-    state.scene.selection = Object.values(state.scene.objects)
+    const ids = Object.values(state.scene.objects)
       .sort((a, b) => a.createdIndex - b.createdIndex)
       .map((obj) => obj.id)
-    adoptEditTarget(state)
+    const foreign = foreignEditSelection(state, ids)
+    if (foreign) fail(foreign)
+    state.scene.selection = ids
     return { label: 'Select all', data: { ids: state.scene.selection } }
   }
   const tokens = typeof args.id === 'string'
@@ -251,23 +253,26 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
   if (!tokens) fail('Provide id, ids, or target "all" / "none".')
   const ids = tokens.map((token) => resolveObject(state.scene, token).id)
   const mode = typeof args.mode === 'string' ? args.mode : 'replace'
+  let next: string[]
   if (mode === 'replace') {
     if (JSON.stringify(state.scene.selection) === JSON.stringify(ids)) return { silent: true, data: { ids } }
-    state.scene.selection = ids
+    next = ids
   } else if (mode === 'add') {
-    state.scene.selection = [...state.scene.selection, ...ids.filter((id) => !state.scene.selection.includes(id))]
+    next = [...state.scene.selection, ...ids.filter((id) => !state.scene.selection.includes(id))]
   } else if (mode === 'remove') {
-    state.scene.selection = state.scene.selection.filter((id) => !ids.includes(id))
+    next = state.scene.selection.filter((id) => !ids.includes(id))
   } else if (mode === 'toggle') {
-    const next = new Set(state.scene.selection)
+    const toggled = new Set(state.scene.selection)
     for (const id of ids) {
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (toggled.has(id)) toggled.delete(id)
+      else toggled.add(id)
     }
-    state.scene.selection = [...next]
+    next = [...toggled]
   } else fail('Selection mode must be replace, add, remove, toggle, or clear.')
+  const foreign = foreignEditSelection(state, next)
+  if (foreign) fail(foreign)
+  state.scene.selection = next
   if (state.scene.subSelection && !state.scene.selection.includes(state.scene.subSelection.objectId)) state.scene.subSelection = null
-  adoptEditTarget(state)
   return { label: 'Select', data: { ids: [...state.scene.selection] } }
 }
 
@@ -660,14 +665,12 @@ function releaseEditIfTargetGone(state: AppState) {
   state.scene.subSelection = null
 }
 
-/** Clicking or selecting another mesh while editing switches which object is being edited. */
-function adoptEditTarget(state: AppState) {
-  if (state.view.editorMode !== 'edit') return
-  const id = state.scene.selection[state.scene.selection.length - 1]
-  const obj = id ? state.scene.objects[id] : undefined
-  if (!obj || obj.kind !== 'mesh' || !obj.mesh || obj.id === state.view.editTargetId) return
-  state.view.editTargetId = obj.id
-  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) state.scene.subSelection = null
+function foreignEditSelection(state: AppState, ids: string[]) {
+  if (state.view.editorMode !== 'edit' || !state.view.editTargetId) return null
+  if (ids.some((id) => id !== state.view.editTargetId)) {
+    return 'Exit Edit mode before selecting a different object.'
+  }
+  return null
 }
 
 function editableMeshSelection(state: AppState, explicitId?: string) {
@@ -1029,7 +1032,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'set_editor_mode',
     undoable: false,
-    description: 'Switch between object mode and edit mode. Edit mode requires a selected mesh (or pass id). The edited object stays the target after the selection is cleared, until you return to object mode or that mesh is deleted. Selecting another mesh while editing switches the target. Tab toggles. This is view state and is not undone. Example: {"mode":"edit","id":"cube_1"}.',
+    description: 'Switch between object mode and edit mode. Edit mode requires a selected mesh (or pass id). The edit target stays locked after the selection is cleared, until you return to object mode or that mesh is deleted. Selecting a different object while editing is refused. Tab toggles. This is view state and is not undone. Example: {"mode":"edit","id":"cube_1"}.',
     inputSchema: {
       type: 'object',
       required: ['mode'],

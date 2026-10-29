@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.6.1 keeps Edit mode when the selection is cleared. `Tab` toggles Object and Edit. In Edit mode, `1`–`4` choose auto, vertex, edge, and face. The stage still starts empty.
+Version 0.6.2 keeps the edited mesh locked until you leave Edit mode. Object selections use a thin blue edge outline, and the view axes sit in the corner of the viewport. The stage still starts empty.
 
 ## Run it
 

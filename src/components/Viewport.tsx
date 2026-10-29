@@ -4,6 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import * as THREE from 'three'
 import { AutoModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, ObjectModeIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
+import { arrowPointsOutward } from '../lib/gizmoArrows.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
@@ -64,8 +65,10 @@ function takeSubPick() {
   return consumed
 }
 
-function markBody(mesh: THREE.Mesh | null) {
-  if (mesh) mesh.userData.fynixBody = true
+function markBody(mesh: THREE.Mesh | null, id: string) {
+  if (!mesh) return
+  mesh.userData.fynixBody = true
+  mesh.userData.fynixId = id
 }
 
 export function Viewport() {
@@ -143,6 +146,7 @@ export function Viewport() {
         <CameraRig />
         <ExtrudeController />
         <ScreenSubPicker />
+        <ViewAxisBridge />
       </Canvas>
       <ExtrudeHud />
       <SelectionBar />
@@ -182,8 +186,7 @@ const StageGuides = memo(function StageGuides() {
   return (
     <>
       <ShadowCatcher />
-      <StudioGrid />
-      <OriginAxes />
+        <StudioGrid />
     </>
   )
 })
@@ -429,7 +432,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   }, [geometry, object.id, object.mesh])
 
   useLayoutEffect(() => {
-    markBody(meshRef.current)
+    markBody(meshRef.current, object.id)
   })
 
   useLayoutEffect(() => {
@@ -490,10 +493,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
               return
             }
-            if (object.id !== snap.view.editTargetId) {
-              const switched = engine.execute('set_editor_mode', { mode: 'edit', id: object.id }, { source: 'human' })
-              if (!switched.ok) return
-            }
+            if (object.id !== snap.view.editTargetId) return
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
             if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
           }}
@@ -602,7 +602,6 @@ function projectToScreen(camera: THREE.Camera, point: Vec3, size: { width: numbe
 function SelectionBar() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
-  const owner = sub ? snap.scene.objects[sub.objectId] : undefined
   const editing = subObjectToolsVisible(snap.view.editorMode)
   const primaryId = snap.scene.selection[snap.scene.selection.length - 1]
   const primary = primaryId ? snap.scene.objects[primaryId] : undefined
@@ -614,11 +613,6 @@ function SelectionBar() {
     { mode: 'edge', label: 'Edge', key: '3', icon: EdgeModeIcon },
     { mode: 'face', label: 'Face', key: '4', icon: FaceModeIcon },
   ]
-  const status = snap.view.editorMode === 'object'
-    ? 'Object mode'
-    : owner && sub
-      ? `Edit · ${owner.name} › ${sub.kind[0].toUpperCase()}${sub.kind.slice(1)} #${sub.index}`
-      : `Edit · ${snap.view.selectionMode} · nothing selected`
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex items-start justify-between gap-3 px-3">
       <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -701,9 +695,7 @@ function SelectionBar() {
           </>
         )}
       </div>
-      <div className="rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 font-mono text-[11px] text-[#e7edf6] backdrop-blur">
-        {status}
-      </div>
+      <ViewAxisGizmo />
     </div>
   )
 }
@@ -945,6 +937,7 @@ function SubGizmo() {
     <TransformControls
       ref={(node) => {
         controls.current = node as { enabled: boolean } | null
+        if (node) patchGizmoArrows(node as unknown as THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void })
       }}
       object={helper}
       mode={snap.view.transformMode}
@@ -1035,6 +1028,7 @@ function Gizmo() {
     <TransformControls
       ref={(node) => {
         controls.current = node as { enabled: boolean } | null
+        if (node) patchGizmoArrows(node as unknown as THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void })
       }}
       object={target}
       mode={snap.view.transformMode}
@@ -1076,7 +1070,7 @@ function ShapeCage({ id }: { id: string }) {
       seen.add(mesh)
       let line = cages.current.get(mesh)
       if (!line) {
-        const material = new THREE.LineBasicMaterial({ color: 0x8ee0c6, transparent: true, opacity: 0.95, depthTest: false })
+        const material = new THREE.LineBasicMaterial({ color: 0x3b82f6, depthTest: false, depthWrite: false })
         line = new THREE.LineSegments(new THREE.BufferGeometry(), material)
         line.raycast = ignoreRaycast
         line.renderOrder = 6
@@ -1086,26 +1080,14 @@ function ShapeCage({ id }: { id: string }) {
       if (line.parent !== mesh) mesh.add(line)
       const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
       const version = position?.version ?? 0
-      if (line.userData.source !== mesh.geometry || line.userData.version !== version) {
-        const next = cageFromGeometry(mesh.geometry)
+      const editable = engine.getScene().objects[mesh.userData.fynixId as string]?.mesh
+      if (editable && (line.userData.source !== mesh.geometry || line.userData.version !== version)) {
+        const next = linesFromEditable(editable)
         line.geometry.dispose()
         line.geometry = next
         line.userData.source = mesh.geometry
         line.userData.version = version
       }
-      let shell = mesh.children.find((child) => child.userData.fynixShell) as THREE.Mesh | undefined
-      if (!shell) {
-        shell = new THREE.Mesh(
-          mesh.geometry,
-          new THREE.MeshBasicMaterial({ color: 0x8ee0c6, side: THREE.BackSide, depthWrite: false }),
-        )
-        shell.userData.fynixShell = true
-        shell.scale.setScalar(1.025)
-        shell.raycast = ignoreRaycast
-        shell.renderOrder = 4
-        mesh.add(shell)
-      }
-      if (shell.geometry !== mesh.geometry) shell.geometry = mesh.geometry
     })
     for (const [mesh, line] of cages.current) {
       if (seen.has(mesh)) continue
@@ -1113,12 +1095,6 @@ function ShapeCage({ id }: { id: string }) {
       line.geometry.dispose()
       const material = line.material
       if (!Array.isArray(material)) material.dispose()
-      const shell = mesh.children.find((child) => child.userData.fynixShell) as THREE.Mesh | undefined
-      if (shell) {
-        shell.removeFromParent()
-        const shellMaterial = shell.material
-        if (!Array.isArray(shellMaterial)) shellMaterial.dispose()
-      }
       cages.current.delete(mesh)
     }
   })
@@ -1134,8 +1110,23 @@ function ShapeCage({ id }: { id: string }) {
   return null
 }
 
-function cageFromGeometry(source: THREE.BufferGeometry) {
-  return new THREE.EdgesGeometry(source, 28)
+function linesFromEditable(mesh: EditableMesh) {
+  const edges = meshEdges(mesh)
+  const array = new Float32Array(Math.max(edges.length, 1) * 6)
+  let offset = 0
+  for (const edge of edges) {
+    const a = mesh.positions[edge.a]
+    const b = mesh.positions[edge.b]
+    array[offset++] = a.x
+    array[offset++] = a.y
+    array[offset++] = a.z
+    array[offset++] = b.x
+    array[offset++] = b.y
+    array[offset++] = b.z
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(array, 3))
+  return geometry
 }
 
 function ScreenSubPicker() {
@@ -1250,20 +1241,172 @@ function createHoverRing() {
   return sprite
 }
 
-function OriginAxes() {
-  const axes = useMemo(() => {
-    const helper = new THREE.AxesHelper(1.1)
-    helper.raycast = ignoreRaycast
-    helper.renderOrder = 2
-    const material = helper.material as THREE.LineBasicMaterial
-    material.depthWrite = false
-    material.transparent = true
-    material.polygonOffset = true
-    material.polygonOffsetFactor = -4
-    material.polygonOffsetUnits = -4
-    return helper
+const viewAxisCanvas: { current: HTMLCanvasElement | null } = { current: null }
+const axisViewRequest: { direction: THREE.Vector3 | null } = { direction: null }
+const axisDirections = [
+  new THREE.Vector3(1, 0, 0),
+  new THREE.Vector3(0, 1, 0),
+  new THREE.Vector3(0, 0, 1),
+]
+const axisColors = ['#ef4444', '#22c55e', '#3b82f6']
+const axisNames = ['X', 'Y', 'Z']
+const axisEnds: Array<{ x: number; y: number; axis: number; sign: 1 | -1 }> = []
+
+function ViewAxisGizmo() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    viewAxisCanvas.current = ref.current
+    return () => {
+      if (viewAxisCanvas.current === ref.current) viewAxisCanvas.current = null
+    }
   }, [])
-  return <primitive object={axes} />
+  return (
+    <canvas
+      ref={ref}
+      width={96}
+      height={96}
+      aria-label="View orientation"
+      className="pointer-events-auto h-16 w-16"
+      onPointerDown={(event) => {
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        const x = ((event.clientX - rect.left) / rect.width) * 96
+        const y = ((event.clientY - rect.top) / rect.height) * 96
+        const hit = nearestAxisEnd(x, y)
+        if (!hit) return
+        axisViewRequest.direction = axisDirections[hit.axis].clone().multiplyScalar(hit.sign)
+      }}
+    />
+  )
+}
+
+function ViewAxisBridge() {
+  const camera = useThree((state) => state.camera)
+  const controls = useThree((state) => state.controls) as { target: THREE.Vector3 } | null
+  const origin = useMemo(() => new THREE.Vector3(), [])
+  const tip = useMemo(() => new THREE.Vector3(), [])
+  useFrame(() => {
+    const canvas = viewAxisCanvas.current
+    const context = canvas?.getContext('2d')
+    if (!canvas || !context || !controls) return
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    axisEnds.length = 0
+    const center = canvas.width / 2
+    const length = 34
+    origin.copy(controls.target).project(camera)
+    const projected = axisDirections.map((direction) => {
+      tip.copy(controls.target).add(direction).project(camera)
+      return { x: (tip.x - origin.x) * length, y: (origin.y - tip.y) * length, depth: tip.z - origin.z }
+    })
+    const order = [0, 1, 2].sort((a, b) => projected[b].depth - projected[a].depth)
+    for (const index of order) {
+      const point = projected[index]
+      drawAxis(context, center, point.x, point.y, axisColors[index], axisNames[index], point.depth, index)
+    }
+  })
+  return null
+}
+
+function drawAxis(
+  context: CanvasRenderingContext2D,
+  center: number,
+  x: number,
+  y: number,
+  color: string,
+  label: string,
+  depth: number,
+  index: number,
+) {
+  const front = depth < 0
+  context.strokeStyle = color
+  context.globalAlpha = front ? 1 : 0.4
+  context.lineWidth = 2
+  context.beginPath()
+  context.moveTo(center - x * 0.35, center - y * 0.35)
+  context.lineTo(center + x, center + y)
+  context.stroke()
+  context.globalAlpha = 1
+  context.fillStyle = color
+  context.font = '700 13px sans-serif'
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  const labelX = center + x * 1.32
+  const labelY = center + y * 1.32
+  context.fillText(label, labelX, labelY)
+  axisEnds.push({ x: labelX, y: labelY, axis: index, sign: 1 })
+  axisEnds.push({ x: center - x * 0.72, y: center - y * 0.72, axis: index, sign: -1 })
+}
+
+function nearestAxisEnd(x: number, y: number) {
+  let best: { axis: number; sign: 1 | -1; distance: number } | null = null
+  for (const end of axisEnds) {
+    const distance = Math.hypot(end.x - x, end.y - y)
+    if (distance > 16) continue
+    if (!best || distance < best.distance) best = { axis: end.axis, sign: end.sign, distance }
+  }
+  return best
+}
+
+function pointGizmoArrowsOutward(root: THREE.Object3D) {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh & { tag?: string }
+    if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return
+    if (mesh.name !== 'X' && mesh.name !== 'Y' && mesh.name !== 'Z') return
+    if (mesh.tag !== 'fwd' && mesh.tag !== 'bwd') return
+    const axis = mesh.name === 'X' ? 0 : mesh.name === 'Y' ? 1 : 2
+    const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+    if (!position) return
+    const scale = mesh.scale.getComponent(axis) || 1
+    let min = Infinity
+    let max = -Infinity
+    for (let index = 0; index < position.count; index += 1) {
+      const value = position.getComponent(index, axis)
+      min = Math.min(min, value)
+      max = Math.max(max, value)
+    }
+    if (!Number.isFinite(min) || Math.abs(max - min) < 1e-6) return
+    const tipAtMax = radialSpread(position, axis, max, min, true) < radialSpread(position, axis, max, min, false)
+    const tip = (tipAtMax ? max : min) * scale
+    const base = (tipAtMax ? min : max) * scale
+    const material = mesh.material
+    if (!Array.isArray(material)) material.side = THREE.DoubleSide
+    if (arrowPointsOutward(tip, base)) return
+    const mid = (min + max) / 2
+    for (let index = 0; index < position.count; index += 1) {
+      const value = position.getComponent(index, axis)
+      position.setComponent(index, axis, mid * 2 - value)
+    }
+    position.needsUpdate = true
+  })
+}
+
+function radialSpread(position: THREE.BufferAttribute, axis: number, max: number, min: number, atMax: boolean) {
+  const limit = (max - min) * 0.25
+  let total = 0
+  let count = 0
+  for (let index = 0; index < position.count; index += 1) {
+    const value = position.getComponent(index, axis)
+    if (atMax ? value < max - limit : value > min + limit) continue
+    let radius = 0
+    for (let channel = 0; channel < 3; channel += 1) {
+      if (channel === axis) continue
+      const component = position.getComponent(index, channel)
+      radius += component * component
+    }
+    total += Math.sqrt(radius)
+    count += 1
+  }
+  return count === 0 ? Infinity : total / count
+}
+
+function patchGizmoArrows(node: THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void }) {
+  if (node.userData.arrowsPatched) return
+  const original = node.updateMatrixWorld.bind(node)
+  node.updateMatrixWorld = (force?: boolean) => {
+    original(force)
+    pointGizmoArrowsOutward(node)
+  }
+  node.userData.arrowsPatched = true
 }
 
 function CameraRig() {
@@ -1321,6 +1464,18 @@ function CameraRig() {
   }, [camera, controls, snap.view.cameraNonce, snap.view.cameraRequest])
 
   useFrame((_, delta) => {
+    if (axisViewRequest.direction && controls && !anim.current) {
+      const direction = axisViewRequest.direction.clone().normalize()
+      axisViewRequest.direction = null
+      const distance = Math.max(camera.position.distanceTo(controls.target), 1.6)
+      anim.current = {
+        fromPos: camera.position.clone(),
+        toPos: controls.target.clone().add(direction.multiplyScalar(distance)),
+        fromTarget: controls.target.clone(),
+        toTarget: controls.target.clone(),
+        t: 0,
+      }
+    }
     const current = anim.current
     if (!current || !controls) return
     current.t = Math.min(1, current.t + delta * 2.2)

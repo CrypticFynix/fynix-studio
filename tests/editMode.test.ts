@@ -3,6 +3,7 @@ import { CommandEngine } from '../src/core/engine.ts'
 import { markerVisibility, subObjectToolsVisible } from '../src/core/editMode.ts'
 import { selectionModeForKey } from '../src/core/shortcuts.ts'
 import { ERROR_TOAST_MS, activeCommandError, errorToastVisible } from '../src/lib/errorToast.ts'
+import { arrowPointsOutward, mirrorArrowEnd } from '../src/lib/gizmoArrows.ts'
 
 describe('editor mode', () => {
   it('refuses Edit mode until a mesh is selected', () => {
@@ -43,15 +44,17 @@ describe('editor mode', () => {
     expect(engine.getView().editTargetId).toBe('pyramid_1')
     expect(markerVisibility(engine.getView().editorMode, engine.getView().selectionMode).vertices).toBe(true)
 
-    engine.execute('select_object', { id: 'cube_1' })
+    const switched = engine.execute('select_object', { id: 'cube_1' })
+    expect(switched.ok).toBe(false)
+    expect(switched.error).toMatch(/Exit Edit mode before selecting a different object/)
     expect(engine.getView().editorMode).toBe('edit')
-    expect(engine.getView().editTargetId).toBe('cube_1')
+    expect(engine.getView().editTargetId).toBe('pyramid_1')
 
-    engine.execute('delete_object', { id: 'cube_1' })
+    engine.execute('delete_object', { id: 'pyramid_1' })
     expect(engine.getView().editorMode).toBe('object')
     expect(engine.getView().editTargetId).toBeNull()
     engine.undo()
-    expect(engine.getScene().objects.cube_1).toBeTruthy()
+    expect(engine.getScene().objects.pyramid_1).toBeTruthy()
     expect(engine.getView().editorMode).toBe('object')
   })
 
@@ -82,5 +85,14 @@ describe('editor mode', () => {
     expect(errorToastVisible(ERROR_TOAST_MS - 1, false)).toBe(true)
     expect(errorToastVisible(ERROR_TOAST_MS, false)).toBe(false)
     expect(errorToastVisible(100, true)).toBe(false)
+  })
+
+  it('keeps a flipped translate arrow pointing outward', () => {
+    expect(arrowPointsOutward(1.1, 0.9)).toBe(true)
+    expect(arrowPointsOutward(-0.9, -1.1)).toBe(false)
+    const flipped = mirrorArrowEnd(-0.9, -1.1)
+    expect(arrowPointsOutward(flipped.tip, flipped.base)).toBe(true)
+    expect(Math.sign(flipped.tip)).toBe(-1)
+    expect(Math.abs(flipped.tip)).toBeGreaterThan(Math.abs(flipped.base))
   })
 })
