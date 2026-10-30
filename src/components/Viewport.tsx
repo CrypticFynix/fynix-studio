@@ -2,7 +2,7 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
@@ -32,6 +32,7 @@ import {
 } from '../lib/extrudeSession.ts'
 import { armGizmo, blockPickingBriefly, gizmoBlocksPicking, ignoreRaycast, isOrbiting, releaseGizmo, setOrbiting } from '../lib/interaction.ts'
 import { setCameraFocus } from '../lib/cameraFocus.ts'
+import { alignOrbitUp } from '../lib/orbitUp.ts'
 import { pushLiveMesh, registerLiveMesh, restoreLiveMesh, writeMeshGeometry } from '../lib/liveMesh.ts'
 import { getNode, isAnyDragging, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
 import { engine } from '../studio.ts'
@@ -132,7 +133,7 @@ export function Viewport() {
           makeDefault
           enableDamping
           enableZoom
-          enableRotate={snap.view.editorMode !== 'draw'}
+          enableRotate
           enablePan
           dampingFactor={0.12}
           rotateSpeed={0.85}
@@ -181,7 +182,11 @@ export function Viewport() {
             {summary.objectCount} objects · {vertices.toLocaleString()} verts · {triangles.toLocaleString()} tris
             {primaryObject ? ` · ${primaryObject.name}` : ''}
           </div>
-          <div className="text-[10px] tracking-wide text-[#9aa6b8]">Middle orbit · Shift+middle pan · Scroll zoom</div>
+          <div className="text-[10px] tracking-wide text-[#9aa6b8]">
+            {snap.view.editorMode === 'draw'
+              ? 'Middle orbit leaves Draw · Shift+middle pan · Scroll zoom · Alt suspends snap'
+              : 'Middle orbit · Shift+middle pan · Scroll zoom'}
+          </div>
         </div>
       </div>
     </div>
@@ -520,7 +525,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             }
             if (object.id !== snap.view.editTargetId) return
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
-            if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index }, { source: 'human' })
+            if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
           }}
           onDoubleClick={(event) => {
             event.stopPropagation()
@@ -579,7 +584,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           objectId={object.id}
           mesh={object.mesh}
           mode={snap.view.selectionMode}
-          selected={snap.scene.subSelection?.objectId === object.id ? snap.scene.subSelection : null}
+          selected={(snap.scene.subSelections ?? []).filter((item) => item.objectId === object.id)}
         />
       )}
       {children}
@@ -748,6 +753,7 @@ function SelectionBar() {
                   </Tooltip>
                 )
               })}
+              <FillButton />
             </div>
           </>
         )}
@@ -793,12 +799,31 @@ function SelectionBar() {
                 </TooltipTrigger>
                 <TooltipContent>Extrude Face (E)</TooltipContent>
               </Tooltip>
+              <FillButton />
             </div>
           </>
         )}
       </div>
       <ViewAxisGizmo />
     </div>
+  )
+}
+
+function FillButton() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label="Fill"
+          className="grid size-8 place-items-center rounded-full text-[#d7efe4] hover:bg-white/10"
+          onClick={() => engine.execute('fill', {}, { source: 'human' })}
+        >
+          <FillFaceIcon className="size-4" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>Fill</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -811,7 +836,7 @@ function MeshOverlay({
   objectId: string
   mesh: EditableMesh
   mode: SelectionMode
-  selected: { kind: SubElementKind; index: number } | null
+  selected: Array<{ kind: SubElementKind; index: number }>
 }) {
   const edgeGeo = useRef<THREE.BufferGeometry>(null)
   const pointGeo = useRef<THREE.BufferGeometry>(null)
@@ -830,13 +855,13 @@ function MeshOverlay({
   const showPoints = markers.vertices
   const showEdges = markers.edges
 
-  const paint = (live: EditableMesh, current: { kind: SubElementKind; index: number } | null) => {
+  const paint = (live: EditableMesh, current: Array<{ kind: SubElementKind; index: number }>) => {
     const split = markerSplit(live, current)
     writeEdges(edgeGeo.current, live, split.idleEdgeIndices)
     writeEdges(selectedEdgeGeo.current, live, split.selectedEdgeIndices)
     writePoints(pointGeo.current, live, split.idleVertexIndices)
     writePoints(selectedPointGeo.current, live, split.selectedVertexIndices)
-    const faceVisible = writeSelectedFace(faceGeo.current, live, current)
+    const faceVisible = writeSelectedFace(faceGeo.current, live, current.find((item) => item.kind === 'face') ?? null)
     if (faceMesh.current) faceMesh.current.visible = faceVisible
   }
 
@@ -1264,7 +1289,7 @@ function ScreenSubPicker() {
       if (!id) return
       subPickConsumed = true
       blockPickingBriefly()
-      engine.execute('select_sub_element', { id, kind: hit.kind, index: hit.index }, { source: 'human' })
+      engine.execute('select_sub_element', { id, kind: hit.kind, index: hit.index, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
     }
     const onLeave = () => {
       stickyPick = null
@@ -1535,6 +1560,7 @@ function CameraRig() {
     const fromTarget = controls.target.clone()
     let toPos = fromPos.clone()
     let toTarget = fromTarget.clone()
+    alignOrbitUp(camera, controls, new THREE.Vector3(0, 1, 0))
     if (request.kind === 'preset') {
       const presets = {
         perspective: { position: [5.4, 3.15, 6.7], target: [0, 1.15, 0] },
@@ -1573,6 +1599,7 @@ function CameraRig() {
     if (axisViewRequest.direction && controls && !anim.current && engine.getView().editorMode !== 'draw') {
       const direction = axisViewRequest.direction.clone().normalize()
       axisViewRequest.direction = null
+      alignOrbitUp(camera, controls, new THREE.Vector3(0, 1, 0))
       const distance = Math.max(camera.position.distanceTo(controls.target), 1.6)
       anim.current = {
         fromPos: camera.position.clone(),

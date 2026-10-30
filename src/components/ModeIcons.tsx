@@ -208,6 +208,16 @@ export function ScaleToolIcon(props: IconProps) {
   )
 }
 
+export function FillFaceIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <CubeWire faint />
+      <path d={ISO_CUBE_FACE} fill="currentColor" stroke="none" opacity="0.9" />
+      <path d="M7.2 15.2 12 17.8 16.8 15.2" strokeWidth="1.7" strokeLinecap="round" />
+    </Icon>
+  )
+}
+
 export function ExtrudeFaceIcon(props: IconProps) {
   return (
     <Icon {...props}>

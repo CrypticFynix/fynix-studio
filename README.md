@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.7.0 draws on axis planes and object faces, centers new shapes on the camera focus, and keeps the corner axes in continuous sync with the view. The stage still starts empty.
+Version 0.7.1 keeps Draw mode inside the same perspective workspace. Choosing a plane turns the camera to face it; pan and zoom stay available, and orbiting leaves Draw for the previous mode without jumping the camera back. Straight strokes snap to the plane axes, tracking guides run from points you hover, and Fill closes an edge or a loop. The stage still starts empty.
 
 ## Run it
 
@@ -31,7 +31,8 @@ npm run build
 - Add boxes, spheres, cylinders, cones, pyramids, tori, and planes from the Add menu. Dimensions stay parametric.
 - Move, rotate, and scale with the gizmo (`T` `R` `S`), world or local axes, and optional grid snap.
 - Select a face and press `E` to extrude. Move the mouse along the face normal, then click or press Enter. Escape or right-click cancels. `executeCommand('extrude_face', { id, faceIndex, distance })` still applies that distance immediately.
-- Press `D` for Draw mode. Pick XY, YZ, XZ, or click a face, then draw lines, rectangles, circles, arcs, and polygons. Closed sketches become faces you can extrude. Drawing on a face splits that face.
+- Press `D` for Draw mode. The scene, lighting, and ground grid stay put. Pick XY, YZ, XZ, or click a face and the camera eases until it looks straight at that plane. Pan with Shift+middle-drag and zoom with the wheel. Middle-drag orbits and leaves Draw mode, returning to Object or Edit and keeping the view where the orbit started. Hold Alt to suspend snapping. Straight lines, polygons, and rectangles snap within about 5° of the plane’s horizontal and vertical. Hover a vertex, midpoint, or circle center to acquire it; dashed guides then track from those points, including their crossings.
+- Fill, in the Draw tools and beside Extrude, turns two vertices into an edge (splitting a face when both sit on it) or a vertex set or edge loop into a face. `executeCommand('fill', { id, vertices })` does the same. `F` still frames the selection.
 - Orbit the view, jump to perspective / top / front / right, and frame the selection with `F`.
 - Rename, hide, lock, parent, group, duplicate, and delete from the outliner.
 - Edit PBR materials and read world bounds in the inspector.

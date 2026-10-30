@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AIStudio } from './components/AIStudio.tsx'
 import { cancelActiveDrawStroke, commitActiveDrawStroke } from './components/DrawMode.tsx'
+import { clearAcquired } from './lib/drawAcquire.ts'
 import { Inspector } from './components/Inspector.tsx'
 import { Outliner } from './components/Outliner.tsx'
 import { ShortcutsDialog } from './components/ShortcutsDialog.tsx'
@@ -132,7 +133,10 @@ export default function App() {
       if (key === 'f') engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
       if (event.key === 'Escape') {
         if (abortExtrude()) return
-        if (engine.getView().editorMode === 'draw' && cancelActiveDrawStroke()) return
+        if (engine.getView().editorMode === 'draw') {
+          clearAcquired()
+          if (cancelActiveDrawStroke()) return
+        }
         engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
       }
       if (event.key === '?') setShortcutsOpen(true)

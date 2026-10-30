@@ -45,6 +45,7 @@ export function sceneFromUnknown(input: unknown): SceneState {
   scene.nextIndex = ordered.length + 1
   scene.selection = file.selection.filter((id) => scene.objects[id])
   scene.subSelection = file.subSelection && scene.objects[file.subSelection.objectId] ? file.subSelection : null
+  scene.subSelections = scene.subSelection ? [scene.subSelection] : []
   for (const obj of Object.values(scene.objects)) {
     if (obj.parentId && isAncestor(scene, obj.id, obj.parentId)) {
       fail(`Object "${obj.id}" has a cyclic parent chain.`)

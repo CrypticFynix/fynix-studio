@@ -19,16 +19,19 @@ export type MarkerSplit = {
  * A selected vertex or edge replaces its black marker. A selected face keeps the face fill
  * and also marks every boundary edge, so each selected element is blue.
  */
-export function markerSplit(mesh: EditableMesh, selected: MarkerSelection): MarkerSplit {
+export function markerSplit(mesh: EditableMesh, selected: MarkerSelection | readonly MarkerSelection[]): MarkerSplit {
   const edges = meshEdges(mesh)
   const selectedVertices = new Set<number>()
   const selectedEdges = new Set<number>()
+  const list = (Array.isArray(selected) ? selected : [selected]).filter((item): item is NonNullable<MarkerSelection> => Boolean(item))
 
-  if (selected?.kind === 'vertex' && mesh.positions[selected.index]) selectedVertices.add(selected.index)
-  if (selected?.kind === 'edge' && edges[selected.index]) selectedEdges.add(selected.index)
-  if (selected?.kind === 'face' && mesh.faces[selected.index]) {
-    for (const edge of edges) {
-      if (edge.faceIndices.includes(selected.index)) selectedEdges.add(edge.index)
+  for (const item of list) {
+    if (item.kind === 'vertex' && mesh.positions[item.index]) selectedVertices.add(item.index)
+    if (item.kind === 'edge' && edges[item.index]) selectedEdges.add(item.index)
+    if (item.kind === 'face' && mesh.faces[item.index]) {
+      for (const edge of edges) {
+        if (edge.faceIndices.includes(item.index)) selectedEdges.add(edge.index)
+      }
     }
   }
 

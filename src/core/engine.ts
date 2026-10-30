@@ -48,7 +48,7 @@ export type BatchOptions = ExecuteOptions & {
 
 const PROTOCOL: ProtocolInfo = {
   name: 'fynix-studio',
-  version: '0.7.0',
+  version: '0.7.1',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {
     $last: 'Id returned by the previous command in this batch (data.id or data.ids[0]).',

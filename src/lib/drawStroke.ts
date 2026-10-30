@@ -2,7 +2,7 @@ import type { Uv } from '../core/drawPlane.ts'
 import type { DrawTool } from '../core/types.ts'
 import { simplifyPolyline } from '../core/drawShapes.ts'
 
-export type SnapKind = 'vertex' | 'endpoint' | 'grid' | null
+export type SnapKind = 'endpoint' | 'midpoint' | 'center' | 'guide' | 'intersection' | 'axis' | 'grid' | null
 
 export type StrokeCommit = {
   tool: DrawTool
@@ -16,11 +16,12 @@ type Stroke = {
   points: Uv[]
   hover: Uv | null
   snap: SnapKind
+  axis: 'horizontal' | 'vertical' | null
   dragging: boolean
   closeable: boolean
 }
 
-const empty = (tool: DrawTool): Stroke => ({ tool, points: [], hover: null, snap: null, dragging: false, closeable: false })
+const empty = (tool: DrawTool): Stroke => ({ tool, points: [], hover: null, snap: null, axis: null, dragging: false, closeable: false })
 
 let stroke: Stroke = empty('line')
 
@@ -32,8 +33,8 @@ export function resetStroke(tool: DrawTool = stroke.tool) {
   stroke = empty(tool)
 }
 
-export function noteStrokeHover(hover: Uv | null, snap: SnapKind, closeable: boolean) {
-  stroke = { ...stroke, hover, snap, closeable }
+export function noteStrokeHover(hover: Uv | null, snap: SnapKind, closeable: boolean, axis: 'horizontal' | 'vertical' | null = null) {
+  stroke = { ...stroke, hover, snap, closeable, axis }
 }
 
 export function strokePointerDown(uv: Uv, tool: DrawTool): StrokeCommit | null {
@@ -106,4 +107,22 @@ export function cancelStroke() {
   const had = stroke.points.length > 0 || stroke.dragging
   stroke = empty(stroke.tool)
   return had
+}
+
+/**
+ * Orbit leaves Draw mode. A stroke that already has a real shape is committed.
+ * A click with no second point, or an unfinished arc, is cancelled.
+ */
+export function settleStrokeForInterrupt(): StrokeCommit | null {
+  const tool = stroke.tool
+  const hover = stroke.hover
+  if (tool === 'line') return finishStroke()
+  if ((tool === 'rectangle' || tool === 'circle' || tool === 'polygon') && stroke.dragging && stroke.points[0] && hover) {
+    return strokePointerUp(hover, tool)
+  }
+  if (tool === 'freehand' && stroke.dragging && stroke.points.length >= 2) {
+    return strokePointerUp(stroke.points[stroke.points.length - 1], tool)
+  }
+  cancelStroke()
+  return null
 }

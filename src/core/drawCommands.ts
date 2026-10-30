@@ -1,11 +1,14 @@
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { axisPlaneFrame, cameraUpForNormal, frameFromFace, placeUv, projectPointToPlane, projectUv, type PlaneFrame, type Uv } from './drawPlane.ts'
+import { enterDrawMode } from './drawSession.ts'
+import { fillMesh } from './fill.ts'
 import { worldMatrix } from './spatial.ts'
 import * as THREE from 'three'
 import { arcPoints, circlePoints, ensurePositive, rectanglePoints, regularPolygonPoints } from './drawShapes.ts'
 import { fail } from './errors.ts'
 import { imprintFace } from './imprint.ts'
 import { claimId, isValidId, prettyName, resolveObject, slug, takeAutoId } from './ids.ts'
+import { listedSubSelections, replaceSubSelection } from './selection.ts'
 import { DEFAULT_MATERIAL } from './materials.ts'
 import { readNumber, readOptionalNumber } from './read.ts'
 import type { AppState, AxisPlaneName, DrawPlane, DrawTool, EditableMesh, SceneObject, Vec3 } from './types.ts'
@@ -104,7 +107,7 @@ function commitShape(state: AppState, resolved: ResolvedPlane, points: Uv[], clo
     obj.mesh.edited = true
     state.scene.selection = [obj.id]
     const faceIndex = newestFaceIndex(obj.mesh, worldPoints)
-    if (closed && faceIndex != null) state.scene.subSelection = { objectId: obj.id, kind: 'face', index: faceIndex }
+    if (closed && faceIndex != null) replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
     return { label: `Draw on ${obj.name}`, data: { id: obj.id, faceIndex } }
   }
   const mesh: EditableMesh = closed
@@ -159,7 +162,7 @@ function addSketch(state: AppState, name: string, mesh: EditableMesh) {
   if (name.trim()) object.name = name.trim()
   state.scene.objects[id] = object
   state.scene.selection = [id]
-  state.scene.subSelection = null
+  replaceSubSelection(state.scene, null)
   return id
 }
 
@@ -188,8 +191,7 @@ function setDrawPlane(state: AppState, args: Record<string, unknown>): HandlerRe
       : getCameraFocus()
     drawPlane = { kind: 'axis', plane, origin }
   }
-  state.view.editorMode = 'draw'
-  state.view.editTargetId = null
+  enterDrawMode(state)
   state.view.drawPlane = drawPlane
   return { label: drawPlane.kind === 'axis' ? `Draw on ${drawPlane.plane}` : 'Draw on face', data: { drawPlane } }
 }
@@ -198,7 +200,7 @@ function setDrawTool(state: AppState, args: Record<string, unknown>): HandlerRes
   const tool = args.tool
   if (typeof tool !== 'string' || !DRAW_TOOLS.includes(tool as DrawTool)) fail(`tool must be ${DRAW_TOOLS.join(', ')}.`)
   state.view.drawTool = tool as DrawTool
-  if (state.view.editorMode !== 'draw') state.view.editorMode = 'draw'
+  enterDrawMode(state)
   return { label: `Draw ${tool}`, data: { tool } }
 }
 
@@ -318,6 +320,20 @@ export const DRAW_COMMANDS: CommandDef[] = [
     },
   },
   {
+    name: 'fill',
+    undoable: true,
+    description: 'Fill the selection on a mesh or sketch. Two vertices create an edge between them; if both lie on one face, that face is split. Three or more vertices, or edges that form a loop, create one face. The loop follows edge connectivity when the selection is a path or a cycle, otherwise the vertices are sorted around a best-fit plane. Winding matches neighboring faces when the loop is a hole, and points along the positive dominant axis otherwise. Existing vertices are reused, so the mesh stays welded. Pass vertices or edges as index lists, or select them first (Shift-click to select several).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        vertices: { type: 'array', items: { type: 'number' } },
+        edges: { type: 'array', items: { type: 'number' } },
+      },
+    },
+    run: fillCommand,
+  },
+  {
     name: 'split_face',
     undoable: true,
     description: 'Imprint polylines onto a mesh face. points are local {x,y,z} positions, or pass polylines as an array of point arrays. Equivalent to drawing on that face. Example: a diagonal across a quad splits it into two triangles.',
@@ -357,6 +373,49 @@ export const DRAW_COMMANDS: CommandDef[] = [
     },
   },
 ]
+
+function fillCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const vertices = readIndexList(args.vertices, 'vertices')
+  const edges = readIndexList(args.edges, 'edges')
+  const hinted = state.scene.subSelection?.objectId
+  const token = typeof args.id === 'string'
+    ? args.id
+    : hinted || state.view.editTargetId || state.scene.selection[state.scene.selection.length - 1]
+  if (!token) fail('Select a mesh to fill.')
+  const obj = resolveObject(state.scene, token)
+  if (!obj.mesh) fail(`${obj.name} has no editable mesh.`)
+  if (obj.locked) fail(`${obj.name} is locked.`)
+  const selected = listedSubSelections(state.scene).filter((item) => item.objectId === obj.id)
+  const selectedVertices = selected.filter((item) => item.kind === 'vertex').map((item) => item.index)
+  const selectedEdges = selected.filter((item) => item.kind === 'edge').map((item) => item.index)
+  const useEdges = edges ?? (vertices ? null : selectedEdges.length > 0 && selectedVertices.length === 0 ? selectedEdges : null)
+  const useVertices = vertices ?? (useEdges ? null : selectedVertices.length >= 2 ? selectedVertices : null)
+  if (!useEdges && !useVertices) {
+    fail('Select two vertices, three or more vertices, or a closed loop of edges.')
+  }
+  let outcome
+  try {
+    outcome = fillMesh(obj.mesh, { vertices: useVertices ?? undefined, edges: useEdges ?? undefined })
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Could not fill that selection.')
+  }
+  obj.mesh = outcome.mesh
+  state.scene.selection = [obj.id]
+  if (outcome.action === 'face' && outcome.faceIndex != null) {
+    replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: outcome.faceIndex })
+  }
+  const label = outcome.action === 'face' ? `Fill face on ${obj.name}` : `Fill edge on ${obj.name}`
+  return { label, data: { id: obj.id, action: outcome.action, faceIndex: outcome.faceIndex ?? null } }
+}
+
+function readIndexList(value: unknown, label: string): number[] | null {
+  if (value == null) return null
+  if (!Array.isArray(value) || value.length === 0) fail(`${label} must be a list of indices.`)
+  return value.map((item, index) => {
+    if (typeof item !== 'number' || !Number.isInteger(item)) fail(`${label}[${index}] must be an integer.`)
+    return item
+  })
+}
 
 function readVec(value: unknown): Vec3 {
   if (!value || typeof value !== 'object') fail('A point must be an object.')

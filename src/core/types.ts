@@ -119,6 +119,8 @@ export type SceneState = {
   objects: Record<string, SceneObject>
   selection: string[]
   subSelection: SubSelection | null
+  /** Shift-clicked vertices or edges. `subSelection` is the last item, kept for gizmos. */
+  subSelections: SubSelection[]
   nextIndex: number
 }
 
@@ -143,6 +145,8 @@ export type ViewState = {
   gridSnap: boolean
   editorMode: EditorMode
   editTargetId: string | null
+  /** Mode to restore when orbiting leaves Draw. The camera stays where the orbit put it. */
+  drawReturnMode: 'object' | 'edit'
   drawPlane: DrawPlane | null
   drawTool: DrawTool
   selectionMode: SelectionMode
@@ -266,7 +270,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.0'
+  version: '0.7.1'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -276,7 +280,7 @@ export const SCENE_FORMAT = 'fynix.scene' as const
 export const SCENE_VERSION = 1 as const
 
 export function createEmptyScene(): SceneState {
-  return { objects: {}, selection: [], subSelection: null, nextIndex: 1 }
+  return { objects: {}, selection: [], subSelection: null, subSelections: [], nextIndex: 1 }
 }
 
 export function createInitialView(): ViewState {
@@ -286,6 +290,7 @@ export function createInitialView(): ViewState {
     gridSnap: false,
     editorMode: 'object',
     editTargetId: null,
+    drawReturnMode: 'object',
     drawPlane: null,
     drawTool: 'line',
     selectionMode: 'object',

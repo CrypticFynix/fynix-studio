@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { DRAW_COMMANDS } from './drawCommands.ts'
+import { enterDrawMode } from './drawSession.ts'
+import { replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
 import { buildEditableMesh, elementVertexIndices, extrudeFace, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
@@ -217,7 +219,7 @@ function deleteObject(state: AppState, args: Record<string, unknown>): HandlerRe
   const names = roots.map((id) => state.scene.objects[id].name)
   for (const id of all) delete state.scene.objects[id]
   state.scene.selection = state.scene.selection.filter((id) => state.scene.objects[id])
-  if (state.scene.subSelection && !state.scene.objects[state.scene.subSelection.objectId]) state.scene.subSelection = null
+  if (state.scene.subSelection && !state.scene.objects[state.scene.subSelection.objectId]) replaceSubSelection(state.scene, null)
   releaseEditIfTargetGone(state)
   return { data: { ids: all }, label: names.length === 1 ? `Delete ${names[0]}` : `Delete ${all.length} objects` }
 }
@@ -226,7 +228,7 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
   if (args.mode === 'clear' || args.target === 'none') {
     if (state.scene.selection.length === 0 && !state.scene.subSelection && state.view.editorMode === 'object') return { silent: true }
     state.scene.selection = []
-    state.scene.subSelection = null
+    replaceSubSelection(state.scene, null)
     return { label: 'Clear selection', data: { ids: [] } }
   }
   if (args.target === 'all') {
@@ -265,7 +267,7 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
   const foreign = foreignEditSelection(state, next)
   if (foreign) fail(foreign)
   state.scene.selection = next
-  if (state.scene.subSelection && !state.scene.selection.includes(state.scene.subSelection.objectId)) state.scene.subSelection = null
+  if (state.scene.subSelection && !state.scene.selection.includes(state.scene.subSelection.objectId)) replaceSubSelection(state.scene, null)
   return { label: 'Select', data: { ids: [...state.scene.selection] } }
 }
 
@@ -373,7 +375,7 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
     if (!obj.geometry) fail(`${obj.name} has no geometry.`)
     obj.geometry = applyGeometryPatch(obj.geometry, patch)
     obj.mesh = buildEditableMesh(obj.geometry)
-    if (state.scene.subSelection?.objectId === id) state.scene.subSelection = null
+    if (state.scene.subSelection?.objectId === id) replaceSubSelection(state.scene, null)
   }
   return { data: { ids }, label: 'Edit geometry' }
 }
@@ -464,7 +466,7 @@ function renameObject(state: AppState, args: Record<string, unknown>): HandlerRe
 function clearScene(state: AppState): HandlerResult {
   state.scene.objects = {}
   state.scene.selection = []
-  state.scene.subSelection = null
+  replaceSubSelection(state.scene, null)
   state.scene.nextIndex = 1
   releaseEditIfTargetGone(state)
   return { label: 'Clear scene', data: { objectCount: 0 } }
@@ -573,7 +575,7 @@ function subLabel(kind: string, index: number) {
 
 function selectSubElement(state: AppState, args: Record<string, unknown>): HandlerResult {
   if (args.clear === true) {
-    state.scene.subSelection = null
+    replaceSubSelection(state.scene, null)
     return { label: 'Clear sub-selection', data: { subSelection: null } }
   }
   const obj = lookupMesh(state, readString(args.id, 'id'), false)
@@ -587,11 +589,14 @@ function selectSubElement(state: AppState, args: Record<string, unknown>): Handl
       : obj.mesh!.faces.length
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`${kind} #${index} is outside 0..${count - 1}.`)
   state.scene.selection = [obj.id]
-  state.scene.subSelection = { objectId: obj.id, kind, index }
+  const item = { objectId: obj.id, kind, index } as const
+  if (args.mode === 'toggle') toggleSubSelection(state.scene, item)
+  else if (args.mode == null || args.mode === 'replace') replaceSubSelection(state.scene, item)
+  else fail('mode must be replace or toggle.')
   state.view.editorMode = 'edit'
   state.view.editTargetId = obj.id
   if (state.view.selectionMode === 'object') state.view.selectionMode = kind
-  return { label: `Select ${obj.name} ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
+  return { label: `Select ${obj.name} ${subLabel(kind, index)}`, data: { id: obj.id, kind, index, count: state.scene.subSelections.length } }
 }
 
 function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' | 'face', index: number, change: { translate?: { x: number; y: number; z: number }; rotate?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) {
@@ -599,7 +604,7 @@ function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' 
   if (elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
   obj.mesh = transformSubElement(obj.mesh!, kind, index, change)
   state.scene.selection = [obj.id]
-  state.scene.subSelection = { objectId: obj.id, kind, index }
+  replaceSubSelection(state.scene, { objectId: obj.id, kind, index })
   return obj
 }
 
@@ -630,7 +635,7 @@ function moveElement(state: AppState, args: Record<string, unknown>, kind: 'vert
     obj.mesh = transformSubElement(obj.mesh!, kind, index, { translate: delta })
   } else fail('Provide delta or, for a vertex, position.')
   state.scene.selection = [obj.id]
-  state.scene.subSelection = { objectId: obj.id, kind, index }
+  replaceSubSelection(state.scene, { objectId: obj.id, kind, index })
   return { label: `Move ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
 }
 
@@ -644,7 +649,7 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
     fail(error instanceof Error ? error.message : 'Could not extrude that face.')
   }
   state.scene.selection = [obj.id]
-  state.scene.subSelection = { objectId: obj.id, kind: 'face', index: faceIndex }
+  replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
   return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex, distance } }
 }
 
@@ -655,7 +660,7 @@ function releaseEditIfTargetGone(state: AppState) {
   state.view.editorMode = 'object'
   state.view.selectionMode = 'object'
   state.view.editTargetId = null
-  state.scene.subSelection = null
+  replaceSubSelection(state.scene, null)
 }
 
 function foreignEditSelection(state: AppState, ids: string[]) {
@@ -667,8 +672,8 @@ function foreignEditSelection(state: AppState, ids: string[]) {
 }
 
 function editableMeshSelection(state: AppState, explicitId?: string) {
-  const fromEdit = state.view.editorMode === 'edit' ? state.view.editTargetId : null
-  const token = explicitId || fromEdit || state.scene.selection[state.scene.selection.length - 1]
+  const remembered = state.view.editorMode === 'edit' || state.view.editorMode === 'draw' ? state.view.editTargetId : null
+  const token = explicitId || remembered || state.scene.selection[state.scene.selection.length - 1]
   if (!token) fail('Select an object before entering Edit mode.')
   const obj = resolveObject(state.scene, token)
   if (obj.kind !== 'mesh' || !obj.mesh) fail('Edit mode needs a mesh. Select a mesh first.')
@@ -681,9 +686,7 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
   if (mode !== 'object' && mode !== 'edit' && mode !== 'draw') fail('mode must be object, edit, or draw.')
   if (mode === 'draw') {
     if (state.view.editorMode === 'draw') return { silent: true, data: { mode: 'draw', drawPlane: state.view.drawPlane } }
-    state.view.editorMode = 'draw'
-    state.view.editTargetId = null
-    state.scene.subSelection = null
+    enterDrawMode(state)
     return { label: 'Draw mode', data: { mode: 'draw' } }
   }
   if (mode === 'object') {
@@ -693,7 +696,7 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
     state.view.editorMode = 'object'
     state.view.selectionMode = 'object'
     state.view.editTargetId = null
-    state.scene.subSelection = null
+    replaceSubSelection(state.scene, null)
     return { label: 'Object mode', data: { mode } }
   }
   const obj = editableMeshSelection(state, typeof args.id === 'string' ? args.id : undefined)
@@ -701,7 +704,7 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
   state.view.editorMode = 'edit'
   state.view.editTargetId = obj.id
   if (state.view.selectionMode === 'object') state.view.selectionMode = 'auto'
-  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) state.scene.subSelection = null
+  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) replaceSubSelection(state.scene, null)
   return { label: `Edit ${obj.name}`, data: { mode: 'edit', id: obj.id } }
 }
 
@@ -715,7 +718,7 @@ function setSelectionMode(state: AppState, args: Record<string, unknown>): Handl
     state.view.editorMode = 'object'
     state.view.selectionMode = 'object'
     state.view.editTargetId = null
-    state.scene.subSelection = null
+    replaceSubSelection(state.scene, null)
     return { label: 'Object mode', data: { mode } }
   }
   if (state.view.editorMode === 'edit' && state.view.selectionMode === mode) return { silent: true, data: { mode } }
@@ -724,7 +727,7 @@ function setSelectionMode(state: AppState, args: Record<string, unknown>): Handl
   state.view.editorMode = 'edit'
   state.view.editTargetId = obj.id
   state.view.selectionMode = mode
-  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) state.scene.subSelection = null
+  if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) replaceSubSelection(state.scene, null)
   return { label: `Select ${mode}`, data: { mode, id: obj.id } }
 }
 
@@ -1053,7 +1056,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'select_sub_element',
     undoable: false,
-    description: 'Select one vertex, edge, or face by zero-based index. Also selects the owning object. Pass clear true to drop the sub-selection. Edge indices come from the mesh edge list in face-walk order.',
+    description: 'Select one vertex, edge, or face by zero-based index. Also selects the owning object. Pass clear true to drop the sub-selection. mode toggle (Shift-click) adds or removes that element so Fill can use several vertices or a loop of edges. Edge indices come from the mesh edge list in face-walk order.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1061,6 +1064,7 @@ export const COMMANDS: CommandDef[] = [
         kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
         index: { type: 'number' },
         clear: { type: 'boolean' },
+        mode: { type: 'string', enum: ['replace', 'toggle'] },
       },
     },
     run: selectSubElement,
