@@ -9,7 +9,11 @@ import { Toolbar } from './components/Toolbar.tsx'
 import { Viewport } from './components/Viewport.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import { useEngine } from './hooks/useEngine.ts'
-import { selectionModeForKey, transformModeForKey } from './core/shortcuts.ts'
+import { nextViewMode } from './core/drawVisibility.ts'
+import { matchAction } from './core/keymap.ts'
+import { useKeymap } from './lib/keybindings.ts'
+import { persistViewMode, readViewMode } from './lib/viewModePrefs.ts'
+import { PreferencesDialog } from './components/PreferencesDialog.tsx'
 import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
 import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { requestModalExtrude } from './lib/extrudeSession.ts'
@@ -38,6 +42,8 @@ export default function App() {
   const [aiHeight, setAiHeight] = useState(() => readPanelSize(browserStorage(), AI_STUDIO_HEIGHT_KEY, AI_STUDIO_HEIGHT.fallback, AI_STUDIO_HEIGHT.min, AI_STUDIO_HEIGHT.max))
   const dockRef = useRef<HTMLDivElement>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
+  const keymap = useKeymap()
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const latestError = activeCommandError(snap.log)
   const showError = latestError && latestError.id !== dismissedError ? latestError : null
@@ -66,88 +72,120 @@ export default function App() {
   }, [compact, dockOpen])
 
   useEffect(() => {
+    const saved = readViewMode(browserStorage())
+    if (saved && saved !== engine.getView().viewMode) engine.execute('set_view_mode', { mode: saved }, { source: 'system' })
+  }, [])
+
+  useEffect(() => {
+    persistViewMode(snap.view.viewMode)
+  }, [snap.view.viewMode])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
-      const meta = event.metaKey || event.ctrlKey
-      const key = event.key.toLowerCase()
-      if (meta && key === 'z') {
+      const action = matchAction(event, keymap)
+      if (!action) return
+      if (action === 'undo') {
         event.preventDefault()
-        if (event.shiftKey) engine.redo('human')
-        else engine.undo('human')
+        engine.undo('human')
         return
       }
-      if (meta && key === 'y') {
+      if (action === 'redo') {
         event.preventDefault()
         engine.redo('human')
         return
       }
-      if (meta && key === 'd') {
+      if (action === 'duplicate') {
         event.preventDefault()
         engine.execute('duplicate_object', {}, { source: 'human' })
         return
       }
-      if (meta && key === 'g') {
+      if (action === 'group') {
         event.preventDefault()
-        if (snap.scene.selection.length) engine.execute('group_objects', { ids: snap.scene.selection }, { source: 'human' })
+        const ids = engine.getScene().selection
+        if (ids.length) engine.execute('group_objects', { ids }, { source: 'human' })
         return
       }
-      if (meta && key === 'a') {
+      if (action === 'selectAll') {
         event.preventDefault()
         engine.execute('select_object', { target: 'all' }, { source: 'human' })
         return
       }
-      if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (action === 'delete') {
         event.preventDefault()
         engine.execute('delete_object', {}, { source: 'human' })
         return
       }
-      if (event.key === 'Tab') {
+      if (action === 'toggleObjectEdit') {
         event.preventDefault()
         const editing = engine.getView().editorMode === 'edit'
         engine.execute('set_editor_mode', { mode: editing ? 'object' : 'edit' }, { source: 'human' })
         return
       }
-      if (key === 'd' && !meta && !event.altKey) {
+      if (action === 'drawMode') {
         event.preventDefault()
         engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
         return
       }
-      const transform = transformModeForKey(key)
-      if (transform) engine.execute('set_transform_mode', { mode: transform }, { source: 'human' })
-      const selectionMode = selectionModeForKey(event.key)
-      if (selectionMode) engine.execute('set_selection_mode', { mode: selectionMode }, { source: 'human' })
-      if (key === 'e' && !meta && !event.altKey) {
+      if (action === 'translate' || action === 'rotate' || action === 'scale') {
+        const mode = action === 'translate' ? 'translate' : action === 'rotate' ? 'rotate' : 'scale'
+        engine.execute('set_transform_mode', { mode }, { source: 'human' })
+        return
+      }
+      if (action === 'selectAuto' || action === 'selectVertex' || action === 'selectEdge' || action === 'selectFace') {
+        const mode = { selectAuto: 'auto', selectVertex: 'vertex', selectEdge: 'edge', selectFace: 'face' }[action]
+        engine.execute('set_selection_mode', { mode }, { source: 'human' })
+        return
+      }
+      if (action === 'extrude') {
         const sub = engine.getScene().subSelection
         if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
+        return
       }
-      if (event.key === 'Enter') {
+      if (action === 'fill') {
+        event.preventDefault()
+        engine.execute('fill', {}, { source: 'human' })
+        return
+      }
+      if (action === 'frameSelection') {
+        engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
+        return
+      }
+      if (action === 'viewMode') {
+        event.preventDefault()
+        engine.execute('set_view_mode', { mode: nextViewMode(engine.getView().viewMode) }, { source: 'human' })
+        return
+      }
+      if (action === 'finishStroke') {
         if (engine.getView().editorMode === 'draw' && commitActiveDrawStroke()) {
           event.preventDefault()
           return
         }
-        if (confirmExtrude()) {
-          event.preventDefault()
-          return
-        }
+        if (confirmExtrude()) event.preventDefault()
+        return
       }
-      if (key === 'f') engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })
-      if (event.key === 'Escape') {
+      if (action === 'cancel') {
         if (abortExtrude()) return
         if (engine.getView().editorMode === 'draw') {
           clearAcquired()
           if (cancelActiveDrawStroke()) return
         }
         engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
+        return
       }
-      if (event.key === '?') setShortcutsOpen(true)
-      if (event.key === '/') {
+      if (action === 'showShortcuts') setShortcutsOpen(true)
+      if (action === 'preferences') {
+        event.preventDefault()
+        setPreferencesOpen(true)
+      }
+      if (action === 'focusPrompt') {
         event.preventDefault()
         document.getElementById('prompt')?.focus()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [snap.scene.selection])
+  }, [keymap])
 
   useEffect(() => {
     const onDrop = (event: DragEvent) => {
@@ -175,6 +213,7 @@ export default function App() {
           dockOpen={dockOpen}
           onToggleDock={() => setDockOpen((open) => !open)}
           onShowShortcuts={() => setShortcutsOpen(true)}
+          onShowPreferences={() => setPreferencesOpen(true)}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <Viewport />
@@ -234,6 +273,7 @@ export default function App() {
           })}
         />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <PreferencesDialog open={preferencesOpen} onOpenChange={setPreferencesOpen} />
       </div>
     </TooltipProvider>
   )

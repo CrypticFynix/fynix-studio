@@ -1049,6 +1049,23 @@ export const COMMANDS: CommandDef[] = [
     run: (state) => ({ data: summarize(state.scene, state.view), label: 'Scene summary' }),
   },
   {
+    name: 'set_view_mode',
+    undoable: false,
+    description: 'Set the viewport shading mode. wireframe draws edges only and is see-through. solid uses each object color with flat shading and no scene lights or shadows. rendered uses the object color, scene lights, and shadows. Z cycles the three. View state, not undone. Example: {"mode":"solid"}.',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: { mode: { type: 'string', enum: ['wireframe', 'solid', 'rendered'] } },
+    },
+    run: (state, args) => {
+      const mode = args.mode
+      if (mode !== 'wireframe' && mode !== 'solid' && mode !== 'rendered') fail('mode must be wireframe, solid, or rendered.')
+      if (state.view.viewMode === mode) return { silent: true, data: { mode } }
+      state.view.viewMode = mode
+      return { label: `View ${mode}`, data: { mode } }
+    },
+  },
+  {
     name: 'set_editor_mode',
     undoable: false,
     description: 'Switch between object, edit, and draw mode. Edit mode requires a selected mesh (or pass id). Draw mode does not. The edit target stays locked after the selection is cleared, until you return to object mode or that mesh is deleted. Selecting a different object while editing is refused. Tab toggles object and edit only. D enters draw. This is view state and is not undone. Example: {"mode":"draw"}.',

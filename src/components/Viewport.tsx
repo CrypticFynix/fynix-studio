@@ -4,7 +4,9 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
+import { markerUsesDepthTest, showCommittedDrawEdges } from '../core/drawVisibility.ts'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
+import { formatChord } from '../core/keymap.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
 import { arrowPointsOutward } from '../lib/gizmoArrows.ts'
 import { IDLE_MARKER_COLOR, SELECTED_MARKER_COLOR, markerSplit } from '../lib/selectionMarkers.ts'
@@ -35,6 +37,7 @@ import { setCameraFocus } from '../lib/cameraFocus.ts'
 import { alignOrbitUp } from '../lib/orbitUp.ts'
 import { pushLiveMesh, registerLiveMesh, restoreLiveMesh, writeMeshGeometry } from '../lib/liveMesh.ts'
 import { getNode, isAnyDragging, isDragging, registerNode, setDragging, unregisterNode } from '../lib/nodes.ts'
+import { useKeymap } from '../lib/keybindings.ts'
 import { engine } from '../studio.ts'
 
 const sharedRaycaster = new THREE.Raycaster()
@@ -79,6 +82,7 @@ function markBody(mesh: THREE.Mesh | null, id: string) {
 
 export function Viewport() {
   const snap = useEngine()
+  const keymap = useKeymap()
   const summary = useMemo(() => summarize(snap.scene), [snap.scene])
   const meshes = summary.objects.filter((object) => object.kind === 'mesh')
   const vertices = meshes.reduce((sum, object) => sum + object.vertexCount, 0)
@@ -174,7 +178,7 @@ export function Viewport() {
             className="rounded-full border border-white/10 bg-[#10141bcc] px-2.5 py-1 text-[11px] tracking-wide text-[#d5dbe6] backdrop-blur hover:border-[#8ee0c6] hover:text-white"
             onClick={() => engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })}
           >
-            Focus
+            Focus ({formatChord(keymap.frameSelection)})
           </button>
         </div>
         <div className="max-w-[46%] rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 text-right font-mono text-[11px] text-[#c5cedd] backdrop-blur">
@@ -203,6 +207,7 @@ const StageGuides = memo(function StageGuides() {
 })
 
 function ShadowCatcher() {
+  const snap = useEngine()
   const mesh = useMemo(() => {
     const geometry = new THREE.PlaneGeometry(80, 80)
     const material = new THREE.ShadowMaterial({ opacity: 0.28, depthWrite: false, side: THREE.FrontSide })
@@ -215,6 +220,7 @@ function ShadowCatcher() {
     plane.renderOrder = 0
     return plane
   }, [])
+  if (snap.view.viewMode !== 'rendered') return null
   return <primitive object={mesh} />
 }
 
@@ -389,6 +395,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
     if (object.geometry) return buildGeometry(object.geometry)
     return null
   }, [meshKey, geometryKey, object.mesh, object.geometry])
+  const structureEdges = useMemo(() => (object.mesh ? linesFromEditable(object.mesh) : null), [meshKey, object.mesh])
   const wireGeometry = useMemo(() => {
     const wires = object.mesh?.wires
     if (!wires?.length || !object.mesh) return null
@@ -409,6 +416,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
 
   useEffect(() => () => geometry?.dispose(), [geometry])
   useEffect(() => () => wireGeometry?.dispose(), [wireGeometry])
+  useEffect(() => () => structureEdges?.dispose(), [structureEdges])
   useEffect(() => () => {
     const material = hoverRing.material
     material.map?.dispose()
@@ -509,8 +517,10 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
         <mesh
           ref={meshRef}
           geometry={geometry}
-          castShadow
-          receiveShadow
+          visible={snap.view.viewMode !== 'wireframe'}
+          castShadow={snap.view.viewMode === 'rendered'}
+          receiveShadow={snap.view.viewMode === 'rendered'}
+          renderOrder={1}
           onPointerUp={(event) => {
             if (!gizmoBlocksPicking() && !isExtruding()) return
             event.stopPropagation()
@@ -543,19 +553,49 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             document.body.style.cursor = ''
           }}
         >
-          <meshStandardMaterial
-            color={object.material.color}
-            roughness={object.material.roughness}
-            metalness={object.material.metalness}
-            opacity={object.material.opacity}
-            transparent={object.material.opacity < 0.999}
-            wireframe={object.material.wireframe}
-            emissive={object.material.emissive}
-            emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
-            depthWrite={object.material.opacity > 0.95}
-            side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
-          />
+          {snap.view.viewMode === 'solid' ? (
+            <meshBasicMaterial
+              color={object.material.color}
+              opacity={object.material.opacity}
+              transparent={object.material.opacity < 0.999}
+              depthWrite={object.material.opacity > 0.95}
+              side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
+              polygonOffset
+              polygonOffsetFactor={1}
+              polygonOffsetUnits={1}
+            />
+          ) : (
+            <meshStandardMaterial
+              color={object.material.color}
+              roughness={object.material.roughness}
+              metalness={object.material.metalness}
+              opacity={object.material.opacity}
+              transparent={object.material.opacity < 0.999}
+              wireframe={object.material.wireframe}
+              emissive={object.material.emissive}
+              emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
+              depthWrite={object.material.opacity > 0.95}
+              side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
+              polygonOffset
+              polygonOffsetFactor={1}
+              polygonOffsetUnits={1}
+            />
+          )}
         </mesh>
+      )}
+      {structureEdges && (showCommittedDrawEdges(snap.view.editorMode) || snap.view.viewMode === 'wireframe') && (
+        <lineSegments geometry={structureEdges} renderOrder={2} raycast={ignoreRaycast}>
+          <lineBasicMaterial
+            color={snap.view.viewMode === 'wireframe' ? '#d5deea' : '#1c2430'}
+            transparent
+            opacity={0.95}
+            depthWrite={false}
+            depthTest={markerUsesDepthTest(snap.view.viewMode)}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
+        </lineSegments>
       )}
       {wireGeometry && (
         <lineSegments
@@ -566,7 +606,14 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
           }}
         >
-          <lineBasicMaterial color={selected ? '#3b82f6' : '#d7efe4'} />
+          <lineBasicMaterial
+            color={selected ? '#3b82f6' : '#d7efe4'}
+            depthTest={markerUsesDepthTest(snap.view.viewMode)}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
         </lineSegments>
       )}
       {geometry && (
@@ -576,7 +623,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             <bufferGeometry>
               <bufferAttribute attach="attributes-position" args={[hoverPositions, 3]} />
             </bufferGeometry>
-            <lineBasicMaterial color="#f0c27a" depthTest={false} />
+            <lineBasicMaterial color="#f0c27a" depthTest={markerUsesDepthTest(snap.view.viewMode)} depthWrite={false} />
           </lineSegments>
         </>
       )}
@@ -644,6 +691,7 @@ function projectToScreen(camera: THREE.Camera, point: Vec3, size: { width: numbe
 
 function SelectionBar() {
   const snap = useEngine()
+  const keymap = useKeymap()
   const sub = snap.scene.subSelection
   const editing = subObjectToolsVisible(snap.view.editorMode)
   const drawing = snap.view.editorMode === 'draw'
@@ -712,7 +760,7 @@ function SelectionBar() {
                 <DrawModeIcon className="size-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent>Draw (D)</TooltipContent>
+            <TooltipContent>Draw ({formatChord(keymap.drawMode)})</TooltipContent>
           </Tooltip>
         </div>
         {drawing && (
@@ -815,19 +863,52 @@ function SelectionBar() {
                     <ExtrudeFaceIcon className="size-4" />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent>Extrude Face (E)</TooltipContent>
+                <TooltipContent>Extrude Face ({formatChord(keymap.extrude)})</TooltipContent>
               </Tooltip>
               <FillButton />
             </div>
           </>
         )}
       </div>
-      <ViewAxisGizmo />
+      <div className="flex flex-col items-end gap-1">
+        <ViewModeSwitch />
+        <ViewAxisGizmo />
+      </div>
+    </div>
+  )
+}
+
+function ViewModeSwitch() {
+  const snap = useEngine()
+  const keymap = useKeymap()
+  const modes = [
+    ['wireframe', 'Wire'],
+    ['solid', 'Solid'],
+    ['rendered', 'Render'],
+  ] as const
+  return (
+    <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="View mode">
+      {modes.map(([mode, label]) => {
+        const active = snap.view.viewMode === mode
+        return (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={active}
+            className={`rounded-full px-2 py-1 text-[11px] ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+            onClick={() => engine.execute('set_view_mode', { mode }, { source: 'human' })}
+          >
+            {label}
+          </button>
+        )
+      })}
+      <span className="px-1 font-mono text-[10px] text-[#9aa6b8]">{formatChord(keymap.viewMode)}</span>
     </div>
   )
 }
 
 function FillButton() {
+  const keymap = useKeymap()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -840,7 +921,7 @@ function FillButton() {
           <FillFaceIcon className="size-4" />
         </button>
       </TooltipTrigger>
-      <TooltipContent>Fill</TooltipContent>
+      <TooltipContent>Fill ({formatChord(keymap.fill)})</TooltipContent>
     </Tooltip>
   )
 }
@@ -869,6 +950,8 @@ function MeshOverlay({
   const meshRef = useRef(mesh)
   selectedRef.current = selected
   meshRef.current = mesh
+  const snap = useEngine()
+  const depthTest = markerUsesDepthTest(snap.view.viewMode)
   const markers = markerVisibility(mode === 'object' ? 'object' : 'edit', mode)
   const showPoints = markers.vertices
   const showEdges = markers.edges
@@ -902,23 +985,23 @@ function MeshOverlay({
     <group raycast={ignoreRaycast}>
       <lineSegments visible={showEdges} renderOrder={4} raycast={ignoreRaycast}>
         <bufferGeometry ref={edgeGeo} />
-        <lineBasicMaterial ref={edgeMat} color={IDLE_MARKER_COLOR} transparent depthTest={false} depthWrite={false} />
+        <lineBasicMaterial ref={edgeMat} color={IDLE_MARKER_COLOR} transparent depthTest={depthTest} depthWrite={false} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
       </lineSegments>
       <lineSegments visible={showEdges} renderOrder={5} raycast={ignoreRaycast}>
         <bufferGeometry ref={selectedEdgeGeo} />
-        <lineBasicMaterial color={SELECTED_MARKER_COLOR} transparent depthTest={false} depthWrite={false} />
+        <lineBasicMaterial color={SELECTED_MARKER_COLOR} transparent depthTest={depthTest} depthWrite={false} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
       </lineSegments>
       <points visible={showPoints} renderOrder={6} raycast={ignoreRaycast}>
         <bufferGeometry ref={pointGeo} />
-        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color={IDLE_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={false} />
+        <pointsMaterial ref={pointMat} map={vertexMarkerTexture} color={IDLE_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={depthTest} depthWrite={false} />
       </points>
       <points visible={showPoints} renderOrder={9} raycast={ignoreRaycast}>
         <bufferGeometry ref={selectedPointGeo} />
-        <pointsMaterial ref={selectedPointMat} map={vertexMarkerTexture} color={SELECTED_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={false} />
+        <pointsMaterial ref={selectedPointMat} map={vertexMarkerTexture} color={SELECTED_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={depthTest} depthWrite={false} />
       </points>
       <mesh ref={faceMesh} visible={false} renderOrder={3} raycast={ignoreRaycast}>
         <bufferGeometry ref={faceGeo} />
-        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthWrite={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthTest={depthTest} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
       </mesh>
     </group>
   )
@@ -1184,7 +1267,7 @@ function ShapeCage({ id }: { id: string }) {
       seen.add(mesh)
       let line = cages.current.get(mesh)
       if (!line) {
-        const material = new THREE.LineBasicMaterial({ color: 0x3b82f6, depthTest: false, depthWrite: false })
+        const material = new THREE.LineBasicMaterial({ color: 0x3b82f6, depthTest: markerUsesDepthTest(engine.getView().viewMode), depthWrite: false })
         line = new THREE.LineSegments(new THREE.BufferGeometry(), material)
         line.raycast = ignoreRaycast
         line.renderOrder = 6
@@ -1192,6 +1275,8 @@ function ShapeCage({ id }: { id: string }) {
         cages.current.set(mesh, line)
       }
       if (line.parent !== mesh) mesh.add(line)
+      const material = line.material
+      if (!Array.isArray(material)) material.depthTest = markerUsesDepthTest(engine.getView().viewMode)
       const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
       const version = position?.version ?? 0
       const editable = engine.getScene().objects[mesh.userData.fynixId as string]?.mesh

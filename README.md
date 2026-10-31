@@ -2,7 +2,7 @@
 
 Fynix Studio is a desktop 3D studio where a person and an AI agent edit the **same** scene. A click on the gizmo and a tool call are the same kind of event: a named command, a JSON argument object, and an undo step.
 
-Version 0.7.2 keeps Draw mode inside the same perspective workspace. Click a mesh face, or enter Draw with a face already selected, and that face becomes the plane. A closed shape drawn inside the face cuts a hole and leaves the inner region as its own face, so extruding it inward pockets the solid. Open sheets render from both sides. Choosing a plane turns the camera to face it; pan and zoom stay available, and orbiting leaves Draw for the previous mode without jumping the camera back. Straight strokes snap to the plane axes, tracking guides run from points you hover, and Fill closes an edge or a loop. The stage still starts empty.
+Version 0.7.3 keeps committed drawings visible while you stay in Draw mode. The viewport switches among Wireframe, Solid, and Rendered (Z). Fill is F, framing the selection is Home, and Preferences (Ctrl/Cmd+,) rebinds every shortcut. It still keeps Draw mode inside the same perspective workspace. Click a mesh face, or enter Draw with a face already selected, and that face becomes the plane. A closed shape drawn inside the face cuts a hole and leaves the inner region as its own face, so extruding it inward pockets the solid. Open sheets render from both sides. Choosing a plane turns the camera to face it; pan and zoom stay available, and orbiting leaves Draw for the previous mode without jumping the camera back. Straight strokes snap to the plane axes, tracking guides run from points you hover, and Fill closes an edge or a loop. The stage still starts empty.
 
 ## Run it
 

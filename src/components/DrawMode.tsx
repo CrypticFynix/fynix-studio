@@ -139,36 +139,46 @@ function DrawOrbitExit() {
 
 function DrawPlaneGuide() {
   const snap = useEngine()
+  const camera = useThree((state) => state.camera)
   const frame = worldDrawFrame(engine.getScene(), engine.getView().drawPlane)
   const grid = useMemo(() => {
     if (!frame || !snap.view.drawPlane) return null
     const helper = new THREE.GridHelper(Math.max(frame.extent * 2, 8), 16, '#8ee0c6', '#3c4654')
     helper.rotation.x = Math.PI / 2
+    helper.renderOrder = -1
     helper.traverse((child) => {
       child.raycast = ignoreRaycast
+      child.renderOrder = -1
     })
     const material = helper.material
     const materials = Array.isArray(material) ? material : [material]
     for (const item of materials) {
       item.transparent = true
-      item.opacity = 0.28
+      item.opacity = 0.22
       item.depthWrite = false
+      item.polygonOffset = true
+      item.polygonOffsetFactor = 4
+      item.polygonOffsetUnits = 4
     }
     return helper
   }, [snap.view.drawPlane, frame?.extent])
   if (!frame || !grid) return null
+  const normal = new THREE.Vector3(frame.world.normal.x, frame.world.normal.y, frame.world.normal.z)
+  const origin = new THREE.Vector3(frame.world.origin.x, frame.world.origin.y, frame.world.origin.z)
+  const facing = camera.position.clone().sub(origin).dot(normal) >= 0 ? 1 : -1
+  const sunk = origin.addScaledVector(normal, -facing * 0.012)
   const basis = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(frame.world.u.x, frame.world.u.y, frame.world.u.z),
     new THREE.Vector3(frame.world.v.x, frame.world.v.y, frame.world.v.z),
-    new THREE.Vector3(frame.world.normal.x, frame.world.normal.y, frame.world.normal.z),
+    normal,
   )
   const quaternion = new THREE.Quaternion().setFromRotationMatrix(basis)
   return (
-    <group position={[frame.world.origin.x, frame.world.origin.y, frame.world.origin.z]} quaternion={quaternion}>
+    <group position={[sunk.x, sunk.y, sunk.z]} quaternion={quaternion}>
       <primitive object={grid} />
-      <mesh raycast={ignoreRaycast}>
+      <mesh raycast={ignoreRaycast} renderOrder={-1}>
         <planeGeometry args={[Math.max(frame.extent * 2, 8), Math.max(frame.extent * 2, 8)]} />
-        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.045} depthWrite={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.04} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={4} polygonOffsetUnits={4} />
       </mesh>
     </group>
   )

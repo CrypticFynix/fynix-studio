@@ -27,6 +27,8 @@ import { useRef, type ReactElement } from 'react'
 import type { PrimitiveType } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { downloadText } from '../lib/utils.ts'
+import { formatChord } from '../core/keymap.ts'
+import { useKeymap } from '../lib/keybindings.ts'
 import { engine } from '../studio.ts'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
 import { Button } from './ui/button.tsx'
@@ -49,13 +51,16 @@ export function Toolbar({
   dockOpen,
   onToggleDock,
   onShowShortcuts,
+  onShowPreferences,
 }: {
   compact: boolean
   dockOpen: boolean
   onToggleDock: () => void
   onShowShortcuts: () => void
+  onShowPreferences: () => void
 }) {
   const snap = useEngine()
+  const keymap = useKeymap()
   const fileRef = useRef<HTMLInputElement>(null)
   const mode = snap.view.transformMode
 
@@ -81,7 +86,7 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.2</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.3</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -112,18 +117,18 @@ export function Toolbar({
         <Separator orientation="vertical" className="mx-1 h-7" />
         <div className="flex items-center gap-0.5" aria-label="Transform">
           <span className="hidden px-1 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase sm:inline">Transform</span>
-          <IconTip label="Move (T)">
-            <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label="Move (T)" aria-pressed={mode === 'translate'} onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
+          <IconTip label={`Move (${formatChord(keymap.translate)})`}>
+            <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Move (${formatChord(keymap.translate)})`} aria-pressed={mode === 'translate'} onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
               <TranslateToolIcon />
             </Button>
           </IconTip>
-          <IconTip label="Rotate (R)">
-            <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label="Rotate (R)" aria-pressed={mode === 'rotate'} onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
+          <IconTip label={`Rotate (${formatChord(keymap.rotate)})`}>
+            <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Rotate (${formatChord(keymap.rotate)})`} aria-pressed={mode === 'rotate'} onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
               <RotateToolIcon />
             </Button>
           </IconTip>
-          <IconTip label="Scale (S)">
-            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label="Scale (S)" aria-pressed={mode === 'scale'} onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
+          <IconTip label={`Scale (${formatChord(keymap.scale)})`}>
+            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label={`Scale (${formatChord(keymap.scale)})`} aria-pressed={mode === 'scale'} onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
               <ScaleToolIcon />
             </Button>
           </IconTip>
@@ -155,17 +160,17 @@ export function Toolbar({
             <ArrowDownToLine />
           </Button>
         </IconTip>
-        <IconTip label="Duplicate (Ctrl/Cmd D)">
+        <IconTip label={`Duplicate (${formatChord(keymap.duplicate)})`}>
           <Button variant="ghost" size="icon" aria-label="Duplicate" onClick={() => engine.execute('duplicate_object', {}, { source: 'human' })}>
             <Copy />
           </Button>
         </IconTip>
-        <IconTip label="Group (Ctrl/Cmd G)">
+        <IconTip label={`Group (${formatChord(keymap.group)})`}>
           <Button variant="ghost" size="icon" aria-label="Group" onClick={() => engine.execute('group_objects', { ids: snap.scene.selection }, { source: 'human' })}>
             <Boxes />
           </Button>
         </IconTip>
-        <IconTip label="Delete">
+        <IconTip label={`Delete (${formatChord(keymap.delete)})`}>
           <Button variant="ghost" size="icon" aria-label="Delete" onClick={() => engine.execute('delete_object', {}, { source: 'human' })}>
             <Trash2 />
           </Button>
@@ -234,6 +239,11 @@ export function Toolbar({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <IconTip label={`Preferences (${formatChord(keymap.preferences)})`}>
+          <Button variant="ghost" size="sm" aria-label="Preferences" onClick={onShowPreferences}>
+            Preferences
+          </Button>
+        </IconTip>
         <IconTip label="Shortcuts">
           <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" onClick={onShowShortcuts}>
             <Keyboard />

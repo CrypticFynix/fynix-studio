@@ -134,6 +134,7 @@ export type DrawPlane =
   | { kind: 'face'; objectId: string; faceIndex: number }
 export type CoordinateSpace = 'world' | 'local'
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'right'
+export type ViewMode = 'wireframe' | 'solid' | 'rendered'
 
 export type CameraRequest =
   | { nonce: number; kind: 'preset'; preset: CameraPreset }
@@ -149,6 +150,8 @@ export type ViewState = {
   drawReturnMode: 'object' | 'edit'
   drawPlane: DrawPlane | null
   drawTool: DrawTool
+  /** Wireframe, solid color, or lit render. View state, not undone. */
+  viewMode: ViewMode
   selectionMode: SelectionMode
   snapTranslation: number
   snapRotation: number
@@ -226,6 +229,7 @@ export type SceneSummary = {
   editTargetId: string | null
   drawPlane: DrawPlane | null
   drawTool: DrawTool
+  viewMode: ViewMode
   selectionMode: SelectionMode
   subSelection: (SubSelection & { label: string }) | null
   objects: ObjectSummary[]
@@ -270,7 +274,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.2'
+  version: '0.7.3'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -293,6 +297,7 @@ export function createInitialView(): ViewState {
     drawReturnMode: 'object',
     drawPlane: null,
     drawTool: 'line',
+    viewMode: 'rendered',
     selectionMode: 'object',
     snapTranslation: 0.5,
     snapRotation: 15,
