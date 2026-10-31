@@ -140,6 +140,10 @@ export type CameraRequest =
   | { nonce: number; kind: 'preset'; preset: CameraPreset }
   | { nonce: number; kind: 'focus'; ids: string[] }
 
+export type PanelName = 'preferences' | 'shortcuts' | 'about'
+export type PanelRequest = { nonce: number; panel: PanelName } | null
+export type ExtrudeArm = { nonce: number; objectId: string; faceIndex: number } | null
+
 export type ViewState = {
   transformMode: TransformMode
   space: CoordinateSpace
@@ -158,6 +162,8 @@ export type ViewState = {
   snapScale: number
   cameraNonce: number
   cameraRequest: CameraRequest | null
+  panelRequest: PanelRequest
+  extrudeArm: ExtrudeArm
 }
 
 export type AppState = {
@@ -274,7 +280,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.3'
+  version: '0.7.4'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -304,6 +310,8 @@ export function createInitialView(): ViewState {
     snapScale: 0.1,
     cameraNonce: 0,
     cameraRequest: null,
+    panelRequest: null,
+    extrudeArm: null,
   }
 }
 

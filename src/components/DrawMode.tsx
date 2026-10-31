@@ -5,7 +5,7 @@ import { worldDrawFrame } from '../core/drawCommands.ts'
 import { collectDrawReferences, resolveDrawSnap, type DrawRef } from '../core/drawSnap.ts'
 import { drawModeAfterOrbit, orbitGestureExitsDraw } from '../core/drawSession.ts'
 import { frameFromFace, placeUv, projectUv, rayHitPlane, type Uv } from '../core/drawPlane.ts'
-import { arcPoints, circlePoints, rectanglePoints, regularPolygonPoints } from '../core/drawShapes.ts'
+import { previewPoints } from '../core/drawPreview.ts'
 import { worldMatrix } from '../core/spatial.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { acquiredRefs, clearAcquired, trackAcquire } from '../lib/drawAcquire.ts'
@@ -185,14 +185,17 @@ function DrawPlaneGuide() {
 }
 
 function DrawPreview() {
+  const camera = useThree((state) => state.camera)
   const geometry = useMemo(() => new THREE.BufferGeometry(), [])
   const guideGeometry = useMemo(() => new THREE.BufferGeometry(), [])
   const axisGeometry = useMemo(() => new THREE.BufferGeometry(), [])
   const acquiredGeometry = useMemo(() => new THREE.BufferGeometry(), [])
   const previewLine = useMemo(() => {
-    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: '#f0c27a', depthTest: false }))
+    const material = new THREE.LineBasicMaterial({ color: '#ffe14a', depthTest: false, depthWrite: false, transparent: true, toneMapped: false })
+    const line = new THREE.Line(geometry, material)
     line.raycast = ignoreRaycast
     line.frustumCulled = false
+    line.renderOrder = 30
     return line
   }, [geometry])
   const guideLine = useMemo(() => {
@@ -246,15 +249,20 @@ function DrawPreview() {
     const points = frame ? previewPoints(stroke.tool, stroke.points, stroke.hover) : []
     const attribute = ensurePreview(geometry, Math.max(points.length, 1))
     const array = attribute.array as Float32Array
+    const normal = frame ? new THREE.Vector3(frame.world.normal.x, frame.world.normal.y, frame.world.normal.z) : null
     points.forEach((point, index) => {
-      if (!frame) return
-      const placed = placeUv(point, frame.world)
+      if (!frame || !normal) return
+      const placed = new THREE.Vector3(placeUv(point, frame.world).x, placeUv(point, frame.world).y, placeUv(point, frame.world).z)
+      const facing = camera.position.clone().sub(placed).dot(normal) >= 0 ? 1 : -1
+      placed.addScaledVector(normal, facing * 0.012)
       array[index * 3] = placed.x
       array[index * 3 + 1] = placed.y
       array[index * 3 + 2] = placed.z
     })
     attribute.needsUpdate = true
     geometry.setDrawRange(0, points.length)
+    geometry.computeBoundingSphere()
+    previewLine.visible = points.length >= 2
     const hover = stroke.hover
     const kind = stroke.snap
     snapMark.visible = Boolean(hover && kind && kind !== 'grid')
@@ -437,27 +445,6 @@ function commitStroke(commit: StrokeCommit) {
     return
   }
   engine.execute('draw_polyline', { points: commit.points, closed: commit.closed }, { source: 'human' })
-}
-
-function previewPoints(tool: string, points: Uv[], hover: Uv | null) {
-  if (tool === 'rectangle' && points[0] && hover) return rectanglePoints(points[0], hover)
-  if (tool === 'circle' && points[0] && hover) {
-    const radius = Math.hypot(hover.u - points[0].u, hover.v - points[0].v)
-    return radius > 0.001 ? [...circlePoints(points[0], radius, 32), circlePoints(points[0], radius, 32)[0]] : points
-  }
-  if (tool === 'polygon' && points[0] && hover) {
-    const radius = Math.hypot(hover.u - points[0].u, hover.v - points[0].v)
-    const loop = regularPolygonPoints(points[0], radius, 6)
-    return radius > 0.001 ? [...loop, loop[0]] : points
-  }
-  if (tool === 'arc' && points.length >= 2 && hover) {
-    const arc = arcPoints(points[0], points[1], hover, 24)
-    return arc ?? [...points, hover]
-  }
-  if (tool === 'line' && points.length > 0 && hover) return [...points, hover]
-  if (tool === 'freehand') return points
-  if (hover && points.length === 0) return [hover]
-  return points
 }
 
 function nearestRef(cursor: Uv, refs: DrawRef[], radius: number) {

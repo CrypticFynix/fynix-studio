@@ -5,11 +5,7 @@ import {
   Cone,
   Copy,
   Cylinder,
-  Download,
   Globe,
-  House,
-  Keyboard,
-  LampDesk,
   Magnet,
   PanelRight,
   Plus,
@@ -19,20 +15,18 @@ import {
   Torus,
   Trash2,
   Undo2,
-  Upload,
-  Bot,
   Boxes,
 } from 'lucide-react'
 import { useRef, type ReactElement } from 'react'
 import type { PrimitiveType } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
-import { downloadText } from '../lib/utils.ts'
 import { formatChord } from '../core/keymap.ts'
 import { useKeymap } from '../lib/keybindings.ts'
 import { engine } from '../studio.ts'
+import { MenuBar } from './MenuBar.tsx'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
 import { Button } from './ui/button.tsx'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Separator } from './ui/separator.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 
@@ -50,14 +44,10 @@ export function Toolbar({
   compact,
   dockOpen,
   onToggleDock,
-  onShowShortcuts,
-  onShowPreferences,
 }: {
   compact: boolean
   dockOpen: boolean
   onToggleDock: () => void
-  onShowShortcuts: () => void
-  onShowPreferences: () => void
 }) {
   const snap = useEngine()
   const keymap = useKeymap()
@@ -69,14 +59,6 @@ export function Toolbar({
     engine.execute('import_scene_json', { json: text, mode: 'replace' }, { source: 'human' })
   }
 
-  function exportAs(kind: 'json' | 'obj' | 'stl' | 'gltf' | 'fbx') {
-    const command = { json: 'export_scene_json', obj: 'export_obj', stl: 'export_stl', gltf: 'export_gltf', fbx: 'export_scene_fbx' }[kind]
-    const result = engine.execute(command, {}, { source: 'human' })
-    if (!result.ok || !result.data || typeof result.data !== 'object') return
-    const file = result.data as { filename: string; text: string; mime: string }
-    downloadText(file.filename, file.text, file.mime)
-  }
-
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-[#10141b] px-2.5">
       <div className="flex items-center gap-2 pr-1">
@@ -86,9 +68,11 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.3</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.4</div>
         </div>
       </div>
+      <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
+      <MenuBar onImport={() => fileRef.current?.click()} />
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
       {compact && (
         <IconTip label={dockOpen ? 'Hide scene dock' : 'Show scene dock'}>
@@ -187,69 +171,17 @@ export function Toolbar({
           </Button>
         </IconTip>
       </div>
-      <div className="ml-auto flex items-center gap-1">
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            if (file) void onImport(file)
-            event.target.value = ''
-          }}
-        />
-        <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
-          <Upload />
-          Import
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm">
-              <Download />
-              Export
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Scene</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => exportAs('json')}>Scene JSON</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>Mesh</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => exportAs('gltf')}>glTF</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => exportAs('obj')}>OBJ</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => exportAs('stl')}>STL</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => exportAs('fbx')}>FBX</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary" size="sm">
-              Examples
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'robot' }, { source: 'human' })}>
-              <Bot /> Robot
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'cottage' }, { source: 'human' })}>
-              <House /> Cottage
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => engine.execute('load_preset', { name: 'workshop' }, { source: 'human' })}>
-              <LampDesk /> Workshop
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <IconTip label={`Preferences (${formatChord(keymap.preferences)})`}>
-          <Button variant="ghost" size="sm" aria-label="Preferences" onClick={onShowPreferences}>
-            Preferences
-          </Button>
-        </IconTip>
-        <IconTip label="Shortcuts">
-          <Button variant="ghost" size="icon" aria-label="Keyboard shortcuts" onClick={onShowShortcuts}>
-            <Keyboard />
-          </Button>
-        </IconTip>
-      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          if (file) void onImport(file)
+          event.target.value = ''
+        }}
+      />
     </header>
   )
 }

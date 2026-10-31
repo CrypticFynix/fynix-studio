@@ -1049,6 +1049,36 @@ export const COMMANDS: CommandDef[] = [
     run: (state) => ({ data: summarize(state.scene, state.view), label: 'Scene summary' }),
   },
   {
+    name: 'open_panel',
+    undoable: false,
+    description: 'Open an application panel: preferences, shortcuts, or about. View state, not undone.',
+    inputSchema: {
+      type: 'object',
+      required: ['panel'],
+      properties: { panel: { type: 'string', enum: ['preferences', 'shortcuts', 'about'] } },
+    },
+    run: (state, args) => {
+      const panel = args.panel
+      if (panel !== 'preferences' && panel !== 'shortcuts' && panel !== 'about') fail('panel must be preferences, shortcuts, or about.')
+      const nonce = (state.view.panelRequest?.nonce ?? 0) + 1
+      state.view.panelRequest = { nonce, panel }
+      return { label: `Open ${panel}`, data: { panel } }
+    },
+  },
+  {
+    name: 'arm_extrude',
+    undoable: false,
+    description: 'Start the modal extrude on the selected face. The distance is chosen with the mouse and committed as extrude_face. View state, not undone.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (state) => {
+      const sub = state.scene.subSelection
+      if (!sub || sub.kind !== 'face') fail('Select a face before extruding.')
+      const nonce = (state.view.extrudeArm?.nonce ?? 0) + 1
+      state.view.extrudeArm = { nonce, objectId: sub.objectId, faceIndex: sub.index }
+      return { label: 'Extrude', data: { objectId: sub.objectId, faceIndex: sub.index } }
+    },
+  },
+  {
     name: 'set_view_mode',
     undoable: false,
     description: 'Set the viewport shading mode. wireframe draws edges only and is see-through. solid uses each object color with flat shading and no scene lights or shadows. rendered uses the object color, scene lights, and shadows. Z cycles the three. View state, not undone. Example: {"mode":"solid"}.',

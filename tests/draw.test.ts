@@ -89,7 +89,7 @@ describe('draw commands', () => {
     expect(engine.getScene().objects.cube_2.transform.position).toEqual({ x: 0, y: 0.5, z: 4 })
     expect(engine.getToolsSchema().some((tool) => tool.name === 'set_draw_plane')).toBe(true)
     expect(engine.getToolsSchema().some((tool) => tool.name === 'draw_circle')).toBe(true)
-    expect(engine.getProtocol().version).toBe('0.7.3')
+    expect(engine.getProtocol().version).toBe('0.7.4')
     setCameraFocus({ x: 0, y: 1.15, z: 0 })
   })
 })

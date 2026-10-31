@@ -4,7 +4,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
-import { markerUsesDepthTest, showCommittedDrawEdges } from '../core/drawVisibility.ts'
+import { markerUsesDepthTest, showCommittedDrawEdges, showSolidObjectEdges } from '../core/drawVisibility.ts'
+import { gridPoseAfterDrawExit, shouldRestoreGrid } from '../core/studioGrid.ts'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { formatChord } from '../core/keymap.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
@@ -83,6 +84,13 @@ function markBody(mesh: THREE.Mesh | null, id: string) {
 export function Viewport() {
   const snap = useEngine()
   const keymap = useKeymap()
+  const seenExtrude = useRef(0)
+  useEffect(() => {
+    const arm = snap.view.extrudeArm
+    if (!arm || arm.nonce === seenExtrude.current) return
+    seenExtrude.current = arm.nonce
+    requestModalExtrude(arm.objectId, arm.faceIndex)
+  }, [snap.view.extrudeArm])
   const summary = useMemo(() => summarize(snap.scene), [snap.scene])
   const meshes = summary.objects.filter((object) => object.kind === 'mesh')
   const vertices = meshes.reduce((sum, object) => sum + object.vertexCount, 0)
@@ -155,6 +163,7 @@ export function Viewport() {
           onEnd={() => setOrbiting(false)}
         />
         <CameraRig />
+        <RestoreWorldUp />
         <ExtrudeController />
         <ScreenSubPicker />
         <ViewAxisBridge />
@@ -205,6 +214,23 @@ const StageGuides = memo(function StageGuides() {
     </>
   )
 })
+
+function RestoreWorldUp() {
+  const snap = useEngine()
+  const camera = useThree((state) => state.camera)
+  const controls = useThree((state) => state.controls) as { update?: () => void } | null
+  const previous = useRef(snap.view.editorMode)
+  useEffect(() => {
+    const next = snap.view.editorMode
+    if (shouldRestoreGrid(previous.current, next)) {
+      const pose = gridPoseAfterDrawExit()
+      alignOrbitUp(camera, controls, new THREE.Vector3(pose.up.x, pose.up.y, pose.up.z))
+      controls?.update?.()
+    }
+    previous.current = next
+  }, [camera, controls, snap.view.editorMode])
+  return null
+}
 
 function ShadowCatcher() {
   const snap = useEngine()
@@ -583,17 +609,20 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           )}
         </mesh>
       )}
-      {structureEdges && (showCommittedDrawEdges(snap.view.editorMode) || snap.view.viewMode === 'wireframe') && (
-        <lineSegments geometry={structureEdges} renderOrder={2} raycast={ignoreRaycast}>
+      {structureEdges && (showCommittedDrawEdges(snap.view.editorMode) || snap.view.viewMode === 'wireframe' || showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode)) && (
+        <lineSegments geometry={structureEdges} renderOrder={4} raycast={ignoreRaycast}>
           <lineBasicMaterial
-            color={snap.view.viewMode === 'wireframe' ? '#d5deea' : '#1c2430'}
-            transparent
-            opacity={0.95}
+            key={showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode) ? 'solid-edges' : 'overlay-edges'}
+            color={snap.view.viewMode === 'wireframe' ? '#d5deea' : '#141820'}
+            transparent={!showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode)}
+            opacity={showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode) ? 1 : 0.95}
+            toneMapped={false}
             depthWrite={false}
-            depthTest={markerUsesDepthTest(snap.view.viewMode)}
+            depthTest={snap.view.viewMode !== 'wireframe'}
             polygonOffset
-            polygonOffsetFactor={-2}
-            polygonOffsetUnits={-2}
+            polygonOffsetFactor={-4}
+            polygonOffsetUnits={-4}
+            onBeforeCompile={showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode) ? biasCoplanarEdgeDepth : undefined}
           />
         </lineSegments>
       )}
@@ -870,7 +899,7 @@ function SelectionBar() {
           </>
         )}
       </div>
-      <div className="flex flex-col items-end gap-1">
+      <div className="pointer-events-auto flex flex-col items-end gap-1">
         <ViewModeSwitch />
         <ViewAxisGizmo />
       </div>
@@ -880,7 +909,6 @@ function SelectionBar() {
 
 function ViewModeSwitch() {
   const snap = useEngine()
-  const keymap = useKeymap()
   const modes = [
     ['wireframe', 'Wire'],
     ['solid', 'Solid'],
@@ -902,7 +930,6 @@ function ViewModeSwitch() {
           </button>
         )
       })}
-      <span className="px-1 font-mono text-[10px] text-[#9aa6b8]">{formatChord(keymap.viewMode)}</span>
     </div>
   )
 }
@@ -1307,6 +1334,14 @@ function ShapeCage({ id }: { id: string }) {
     cages.current.clear()
   }, [])
   return null
+}
+
+/** Pull coplanar edges just in front of the face they lie on. Hidden edges stay behind the front faces. */
+function biasCoplanarEdgeDepth(shader: { fragmentShader: string }) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <dithering_fragment>',
+    '#include <dithering_fragment>\ngl_FragDepth = max(0.0, gl_FragCoord.z - 0.0004);',
+  )
 }
 
 function linesFromEditable(mesh: EditableMesh) {

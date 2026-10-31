@@ -9,11 +9,12 @@ import { Toolbar } from './components/Toolbar.tsx'
 import { Viewport } from './components/Viewport.tsx'
 import { TooltipProvider } from './components/ui/tooltip.tsx'
 import { useEngine } from './hooks/useEngine.ts'
+import { drawModeAfterOrbit } from './core/drawSession.ts'
 import { nextViewMode } from './core/drawVisibility.ts'
 import { matchAction } from './core/keymap.ts'
 import { useKeymap } from './lib/keybindings.ts'
 import { persistViewMode, readViewMode } from './lib/viewModePrefs.ts'
-import { PreferencesDialog } from './components/PreferencesDialog.tsx'
+import { AboutDialog, PreferencesDialog } from './components/PreferencesDialog.tsx'
 import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
 import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { requestModalExtrude } from './lib/extrudeSession.ts'
@@ -43,7 +44,9 @@ export default function App() {
   const dockRef = useRef<HTMLDivElement>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [preferencesOpen, setPreferencesOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const keymap = useKeymap()
+  const seenPanel = useRef(0)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const latestError = activeCommandError(snap.log)
   const showError = latestError && latestError.id !== dismissedError ? latestError : null
@@ -70,6 +73,15 @@ export default function App() {
     observer.observe(node)
     return () => observer.disconnect()
   }, [compact, dockOpen])
+
+  useEffect(() => {
+    const request = snap.view.panelRequest
+    if (!request || request.nonce === seenPanel.current) return
+    seenPanel.current = request.nonce
+    if (request.panel === 'preferences') setPreferencesOpen(true)
+    if (request.panel === 'shortcuts') setShortcutsOpen(true)
+    if (request.panel === 'about') setAboutOpen(true)
+  }, [snap.view.panelRequest])
 
   useEffect(() => {
     const saved = readViewMode(browserStorage())
@@ -169,6 +181,13 @@ export default function App() {
         if (engine.getView().editorMode === 'draw') {
           clearAcquired()
           if (cancelActiveDrawStroke()) return
+          const back = drawModeAfterOrbit({ scene: engine.getScene(), view: engine.getView() })
+          if (back === 'edit' && engine.getView().editTargetId) {
+            engine.execute('set_editor_mode', { mode: 'edit', id: engine.getView().editTargetId }, { source: 'human' })
+          } else {
+            engine.execute('set_editor_mode', { mode: 'object' }, { source: 'human' })
+          }
+          return
         }
         engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         return
@@ -212,8 +231,6 @@ export default function App() {
           compact={compact}
           dockOpen={dockOpen}
           onToggleDock={() => setDockOpen((open) => !open)}
-          onShowShortcuts={() => setShortcutsOpen(true)}
-          onShowPreferences={() => setPreferencesOpen(true)}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <Viewport />
@@ -274,6 +291,7 @@ export default function App() {
         />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <PreferencesDialog open={preferencesOpen} onOpenChange={setPreferencesOpen} />
+      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
       </div>
     </TooltipProvider>
   )

@@ -5,6 +5,11 @@ export function showCommittedDrawEdges(editorMode: EditorMode) {
   return editorMode === 'draw'
 }
 
+/** Object mode in Solid shading still draws mesh edges, depth-tested so hidden ones stay hidden. */
+export function showSolidObjectEdges(editorMode: EditorMode, viewMode: ViewMode) {
+  return editorMode === 'object' && viewMode === 'solid'
+}
+
 /** Solid and Rendered hide markers that sit behind faces. Wireframe stays see-through. */
 export function markerUsesDepthTest(viewMode: ViewMode) {
   return viewMode !== 'wireframe'

@@ -14,6 +14,21 @@ import {
 import { replaceKeymap, useKeymap } from '../lib/keybindings.ts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 
+export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>About Fynix Studio</DialogTitle>
+        </DialogHeader>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Fynix Studio 0.7.4 is a desktop 3D studio where a person and an AI agent edit the same scene through one command bus. Length is meters, Y is up, and +Z faces the default camera.
+        </p>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function PreferencesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const keymap = useKeymap()
   const [listening, setListening] = useState<ActionId | null>(null)
