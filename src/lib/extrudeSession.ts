@@ -121,26 +121,13 @@ export function beginExtrudeSession(input: {
   emitDistance()
 }
 
-function placeCap(distance: number) {
-  if (!session || !preview) return
-  const face = session.baseMesh.faces[session.faceIndex]
-  const normal = session.normal
-  for (let i = 0; i < face.length; i += 1) {
-    const src = session.baseMesh.positions[face[i]]
-    const dst = preview.positions[session.capStart + i]
-    dst.x = src.x + normal.x * distance
-    dst.y = src.y + normal.y * distance
-    dst.z = src.z + normal.z * distance
-  }
-}
-
 export function updateExtrudeSession(pointer: { x: number; y: number }, snap: number | null) {
-  if (!session || !preview) return
+  if (!session) return
   const delta = { x: pointer.x - session.startPointer.x, y: pointer.y - session.startPointer.y }
   const distance = projectExtrudeDistance(delta, session.normalPixels, snap)
   if (Math.abs(distance - session.distance) < 1e-6) return
   session.distance = distance
-  placeCap(distance)
+  preview = extrudeFace(session.baseMesh, session.faceIndex, distance)
   pushLiveMesh(session.objectId, preview)
   emitDistance()
 }

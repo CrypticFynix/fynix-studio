@@ -124,6 +124,7 @@ function newestFaceIndex(mesh: EditableMesh, points: Vec3[]) {
   center.z /= points.length
   let best = -1
   let bestDistance = Infinity
+  let bestArea = Infinity
   mesh.faces.forEach((face, index) => {
     if (face.length < 3) return
     const faceCenter = face.reduce(
@@ -134,12 +135,30 @@ function newestFaceIndex(mesh: EditableMesh, points: Vec3[]) {
       { x: 0, y: 0, z: 0 },
     )
     const distance = Math.hypot(faceCenter.x / face.length - center.x, faceCenter.y / face.length - center.y, faceCenter.z / face.length - center.z)
-    if (distance < bestDistance) {
+    const area = faceArea(face.map((vertex) => mesh.positions[vertex]))
+    const closer = distance < bestDistance - 1e-4
+    const tighter = Math.abs(distance - bestDistance) <= 1e-4 && area < bestArea
+    if (closer || tighter) {
       bestDistance = distance
+      bestArea = area
       best = index
     }
   })
   return best >= 0 ? best : null
+}
+
+function faceArea(loop: Vec3[]) {
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let index = 0; index < loop.length; index += 1) {
+    const current = loop[index]
+    const next = loop[(index + 1) % loop.length]
+    x += (current.y - next.y) * (current.z + next.z)
+    y += (current.z - next.z) * (current.x + next.x)
+    z += (current.x - next.x) * (current.y + next.y)
+  }
+  return Math.hypot(x, y, z)
 }
 
 function addSketch(state: AppState, name: string, mesh: EditableMesh) {

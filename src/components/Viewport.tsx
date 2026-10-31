@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
-import { elementCenter, faceCenter, faceNormal, meshEdges, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
+import { elementCenter, faceCenter, faceNormal, meshEdges, meshRendersDoubleSided, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
 import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
@@ -553,6 +553,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             emissive={object.material.emissive}
             emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
             depthWrite={object.material.opacity > 0.95}
+            side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
           />
         </mesh>
       )}
@@ -732,6 +733,23 @@ function SelectionBar() {
                   </button>
                 )
               })}
+              <button
+                type="button"
+                aria-label="Pick face"
+                aria-pressed={snap.view.drawPlane?.kind === 'face'}
+                className={`rounded-full px-2 py-1 text-[11px] ${snap.view.drawPlane?.kind === 'face' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => {
+                  const sub = engine.getScene().subSelection
+                  if (sub?.kind === 'face') {
+                    engine.execute('set_draw_plane', { objectId: sub.objectId, faceIndex: sub.index }, { source: 'human' })
+                  }
+                }}
+              >
+                Pick face
+              </button>
+              <span className="px-1.5 text-[11px] text-[#9aa6b8]">
+                {snap.view.drawPlane?.kind === 'face' ? `Face #${snap.view.drawPlane.faceIndex}` : 'Click a face'}
+              </span>
             </div>
             <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Draw tools">
               {drawTools.map((item) => {

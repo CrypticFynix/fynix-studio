@@ -5,7 +5,7 @@ import { enterDrawMode } from './drawSession.ts'
 import { replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
-import { buildEditableMesh, elementVertexIndices, extrudeFace, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
+import { buildEditableMesh, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
@@ -643,14 +643,23 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
   const faceIndex = readNumber(args.faceIndex ?? args.index, 'faceIndex')
   const distance = readNumber(args.distance, 'distance')
   const obj = lookupMesh(state, readString(args.id, 'id'), true)
+  const origin = faceCenter(obj.mesh!, faceIndex)
+  const normal = faceNormal(obj.mesh!, faceIndex)
   try {
     obj.mesh = extrudeFace(obj.mesh!, faceIndex, distance)
   } catch (error) {
     fail(error instanceof Error ? error.message : 'Could not extrude that face.')
   }
   state.scene.selection = [obj.id]
-  replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
-  return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex, distance } }
+  const cap = obj.mesh?.faces[faceIndex]
+  const moved = cap ? faceCenter(obj.mesh!, faceIndex) : null
+  const shift = moved
+    ? (moved.x - origin.x) * normal.x + (moved.y - origin.y) * normal.y + (moved.z - origin.z) * normal.z
+    : 0
+  const capStayed = Boolean(cap) && Math.abs(shift - distance) <= 1e-2
+  if (capStayed) replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
+  else replaceSubSelection(state.scene, null)
+  return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex: capStayed ? faceIndex : null, distance } }
 }
 
 function releaseEditIfTargetGone(state: AppState) {
@@ -687,7 +696,14 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
   if (mode === 'draw') {
     if (state.view.editorMode === 'draw') return { silent: true, data: { mode: 'draw', drawPlane: state.view.drawPlane } }
     enterDrawMode(state)
-    return { label: 'Draw mode', data: { mode: 'draw' } }
+    const sub = state.scene.subSelection
+    if (sub?.kind === 'face') {
+      const host = state.scene.objects[sub.objectId]
+      if (host?.mesh?.faces[sub.index]) {
+        state.view.drawPlane = { kind: 'face', objectId: host.id, faceIndex: sub.index }
+      }
+    }
+    return { label: 'Draw mode', data: { mode: 'draw', drawPlane: state.view.drawPlane } }
   }
   if (mode === 'object') {
     if (state.view.editorMode === 'object' && state.view.selectionMode === 'object' && !state.scene.subSelection) {

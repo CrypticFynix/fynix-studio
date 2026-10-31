@@ -277,7 +277,7 @@ function clipStroke(stroke: Pt[], polygon: Pt[]): Pt[][] {
     const clipped = sutherlandHodgman(open, polygon)
     return clipped.length >= 3 ? [[...clipped, clipped[0]]] : []
   }
-  if (closed) throw new Error('That stroke leaves the face. Draw it inside the boundary.')
+  if (closed) throw new Error('That shape crosses this face. Draw it inside the boundary, or clip it by drawing on a convex face.')
   const pieces: Pt[][] = []
   let current: Pt[] = []
   const push = (point: Pt) => {

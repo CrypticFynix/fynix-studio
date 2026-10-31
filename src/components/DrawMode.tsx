@@ -345,6 +345,12 @@ function DrawController() {
       }
       return null
     }
+    const aimRay = (event: PointerEvent) => {
+      const rect = dom.getBoundingClientRect()
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+    }
     const onDown = (event: PointerEvent) => {
       if (engine.getView().editorMode !== 'draw') return
       if (event.button === 2) {
@@ -354,9 +360,8 @@ function DrawController() {
         return
       }
       if (event.button !== 0) return
+      aimRay(event)
       const tool = engine.getView().drawTool
-      const reading = readPointer(event)
-      if (!reading) return
       if (strokeState().points.length === 0) {
         const face = faceUnderPointer()
         const plane = engine.getView().drawPlane
@@ -365,6 +370,8 @@ function DrawController() {
           return
         }
       }
+      const reading = readPointer(event)
+      if (!reading) return
       if (!engine.getView().drawPlane) return
       if (tool === 'line' || tool === 'arc') {
         const commit = strokeClick(reading.uv, tool, reading.closeable)
@@ -390,11 +397,11 @@ function DrawController() {
       const commit = strokePointerUp(reading.uv, engine.getView().drawTool)
       if (commit) commitStroke(commit)
     }
-    dom.addEventListener('pointerdown', onDown)
+    dom.addEventListener('pointerdown', onDown, true)
     dom.addEventListener('pointermove', onMove)
     dom.addEventListener('pointerup', onUp)
     return () => {
-      dom.removeEventListener('pointerdown', onDown)
+      dom.removeEventListener('pointerdown', onDown, true)
       dom.removeEventListener('pointermove', onMove)
       dom.removeEventListener('pointerup', onUp)
     }

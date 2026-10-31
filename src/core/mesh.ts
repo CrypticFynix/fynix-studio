@@ -108,9 +108,19 @@ export function buildEditableMesh(geometry: GeometryParams): EditableMesh {
   }
 }
 
+/** Open sheets and non-manifold surfaces need both sides. A closed solid keeps front faces only. */
+export function meshRendersDoubleSided(mesh: EditableMesh) {
+  if (mesh.faces.length === 0) return false
+  const edges = meshEdges(mesh)
+  if (edges.length === 0) return true
+  return edges.some((edge) => edge.faceIndices.length !== 2)
+}
+
 export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: number): EditableMesh {
   const face = mesh.faces[faceIndex]
   if (!face || face.length < 3) throw new Error(`Face #${faceIndex} does not exist.`)
+  const exit = findExtrusionExit(mesh, faceIndex, distance)
+  if (exit) return extrudeThrough(mesh, faceIndex, exit)
   const normal = faceNormal(mesh, faceIndex)
   const positions = mesh.positions.map((position) => ({ ...position }))
   const cap = face.map((index) => {
@@ -158,6 +168,132 @@ export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: num
   }
   if (closeBase) pushFace(faces, holes, [...face].reverse())
   return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
+}
+
+type ExtrusionExit = { faceIndex: number; points: Vec3[] }
+
+/** The first face the extrusion passes through, when the whole loop lands strictly inside it. */
+function findExtrusionExit(mesh: EditableMesh, faceIndex: number, distance: number): ExtrusionExit | null {
+  if (Math.abs(distance) < 1e-5) return null
+  const face = mesh.faces[faceIndex]
+  const normal = faceNormal(mesh, faceIndex)
+  const origin = faceCenter(mesh, faceIndex)
+  let best: { faceIndex: number; travel: number } | null = null
+  for (let index = 0; index < mesh.faces.length; index += 1) {
+    if (index === faceIndex || mesh.faces[index].length < 3) continue
+    const frame = frameFromFace(mesh, index)
+    if (!frame) continue
+    const denom = normal.x * frame.normal.x + normal.y * frame.normal.y + normal.z * frame.normal.z
+    if (Math.abs(denom) < 1e-6) continue
+    const toward = {
+      x: frame.origin.x - origin.x,
+      y: frame.origin.y - origin.y,
+      z: frame.origin.z - origin.z,
+    }
+    const travel = (toward.x * frame.normal.x + toward.y * frame.normal.y + toward.z * frame.normal.z) / denom
+    const within = distance > 0 ? travel > 1e-3 && travel <= distance + 1e-4 : travel < -1e-3 && travel >= distance - 1e-4
+    if (!within) continue
+    const hit = { x: origin.x + normal.x * travel, y: origin.y + normal.y * travel, z: origin.z + normal.z * travel }
+    if (!pointStrictlyInsideFace(mesh, index, hit)) continue
+    if (!best || Math.abs(travel) < Math.abs(best.travel)) best = { faceIndex: index, travel }
+  }
+  if (!best) return null
+  const frame = frameFromFace(mesh, best.faceIndex)
+  if (!frame) return null
+  const points: Vec3[] = []
+  for (const index of face) {
+    const point = mesh.positions[index]
+    const denom = normal.x * frame.normal.x + normal.y * frame.normal.y + normal.z * frame.normal.z
+    if (Math.abs(denom) < 1e-6) return null
+    const toward = { x: frame.origin.x - point.x, y: frame.origin.y - point.y, z: frame.origin.z - point.z }
+    const travel = (toward.x * frame.normal.x + toward.y * frame.normal.y + toward.z * frame.normal.z) / denom
+    const projected = { x: point.x + normal.x * travel, y: point.y + normal.y * travel, z: point.z + normal.z * travel }
+    if (!pointStrictlyInsideFace(mesh, best.faceIndex, projected)) return null
+    points.push(projected)
+  }
+  return { faceIndex: best.faceIndex, points }
+}
+
+function extrudeThrough(mesh: EditableMesh, faceIndex: number, exit: ExtrusionExit): EditableMesh {
+  const face = mesh.faces[faceIndex]
+  const positions = mesh.positions.map((position) => ({ ...position }))
+  const exitIds = exit.points.map((point) => weldPosition(positions, point))
+  const faces = mesh.faces.map((loop) => [...loop])
+  const holes = (mesh.holes ?? mesh.faces.map(() => undefined)).map((entry) => entry?.map((loop) => [...loop]))
+  const hole = holeMatchesOuter(mesh, positions, exit.faceIndex, exitIds) ? [...exitIds].reverse() : [...exitIds]
+  holes[exit.faceIndex] = [...(holes[exit.faceIndex] ?? []), hole]
+  for (let index = 0; index < face.length; index += 1) {
+    const a = face[index]
+    const b = face[(index + 1) % face.length]
+    const a2 = exitIds[index]
+    const b2 = exitIds[(index + 1) % face.length]
+    pushFace(faces, holes, [a, b, b2, a2])
+  }
+  faces.splice(faceIndex, 1)
+  holes.splice(faceIndex, 1)
+  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
+}
+
+function weldPosition(positions: Vec3[], point: Vec3) {
+  const found = positions.findIndex((position) => Math.hypot(position.x - point.x, position.y - point.y, position.z - point.z) < 1e-5)
+  if (found >= 0) return found
+  positions.push(point)
+  return positions.length - 1
+}
+
+function holeMatchesOuter(mesh: EditableMesh, positions: Vec3[], faceIndex: number, loop: number[]) {
+  const frame = frameFromFace(mesh, faceIndex)
+  if (!frame) return false
+  const outer = signedArea(mesh.faces[faceIndex].map((index) => projectUv(mesh.positions[index], frame)))
+  const inner = signedArea(loop.map((index) => projectUv(positions[index], frame)))
+  return outer * inner > 0
+}
+
+function pointStrictlyInsideFace(mesh: EditableMesh, faceIndex: number, point: Vec3) {
+  const frame = frameFromFace(mesh, faceIndex)
+  if (!frame) return false
+  const delta = { x: point.x - frame.origin.x, y: point.y - frame.origin.y, z: point.z - frame.origin.z }
+  const plane = Math.abs(delta.x * frame.normal.x + delta.y * frame.normal.y + delta.z * frame.normal.z)
+  if (plane > 1e-3) return false
+  const uv = projectUv(point, frame)
+  const polygon = mesh.faces[faceIndex].map((index) => projectUv(mesh.positions[index], frame))
+  if (!pointInPolygonUv(uv, polygon)) return false
+  for (let index = 0; index < polygon.length; index += 1) {
+    if (segmentDistance(uv, polygon[index], polygon[(index + 1) % polygon.length]) < 1e-3) return false
+  }
+  for (const hole of mesh.holes?.[faceIndex] ?? []) {
+    const holeUv = hole.map((index) => projectUv(mesh.positions[index], frame))
+    if (pointInPolygonUv(uv, holeUv)) return false
+  }
+  return true
+}
+
+function pointInPolygonUv(point: { u: number; v: number }, polygon: Array<{ u: number; v: number }>) {
+  let inside = false
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index, index += 1) {
+    const a = polygon[previous]
+    const b = polygon[index]
+    const crosses = a.v > point.v !== b.v > point.v
+    if (crosses && point.u < ((b.u - a.u) * (point.v - a.v)) / (b.v - a.v) + a.u) inside = !inside
+  }
+  return inside
+}
+
+function segmentDistance(point: { u: number; v: number }, a: { u: number; v: number }, b: { u: number; v: number }) {
+  const abu = b.u - a.u
+  const abv = b.v - a.v
+  const length = abu * abu + abv * abv
+  const t = length < 1e-12 ? 0 : Math.max(0, Math.min(1, ((point.u - a.u) * abu + (point.v - a.v) * abv) / length))
+  return Math.hypot(point.u - (a.u + abu * t), point.v - (a.v + abv * t))
+}
+
+function signedArea(loop: Array<{ u: number; v: number }>) {
+  let area = 0
+  for (let index = 0; index < loop.length; index += 1) {
+    const next = loop[(index + 1) % loop.length]
+    area += loop[index].u * next.v - next.u * loop[index].v
+  }
+  return area / 2
 }
 
 export function transformSubElement(
