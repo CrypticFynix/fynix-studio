@@ -62,6 +62,7 @@ export type CommandDef = {
   description: string
   undoable: boolean
   inputSchema: JsonSchema
+  outputSchema?: JsonSchema
   run: (state: AppState, args: Record<string, unknown>) => HandlerResult
 }
 
@@ -1193,5 +1194,6 @@ export function toolDefinitions(): ToolDefinition[] {
     description: command.description,
     undoable: command.undoable,
     inputSchema: command.inputSchema,
+    ...(command.outputSchema ? { outputSchema: command.outputSchema } : {}),
   }))
 }

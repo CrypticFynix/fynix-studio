@@ -2,7 +2,7 @@
   "name": "fynix-studio",
   "productName": "Fynix Studio",
   "private": true,
-  "version": "0.7.4",
+  "version": "0.7.5",
   "type": "module",
   "description": "Fynix Studio is a desktop 3D studio where people and AI agents edit the same scene through one command bus.",
   "main": "electron/main.js",
@@ -36,6 +36,9 @@
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.0",
     "three": "^0.186.1"
+  },
+  "overrides": {
+    "joi": "18.3.2"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

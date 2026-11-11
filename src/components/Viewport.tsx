@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
-import { elementCenter, faceCenter, faceNormal, meshEdges, meshRendersDoubleSided, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
+import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, meshRendersDoubleSided, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
 import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
@@ -55,6 +55,7 @@ const viewPoint = new THREE.Vector3()
 type SubHoverPainter = {
   vertex: (position: Vec3) => void
   edge: (a: Vec3, b: Vec3) => void
+  face: (mesh: EditableMesh, faceIndex: number) => void
   hide: () => void
 }
 
@@ -406,6 +407,8 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   const meshRef = useRef<THREE.Mesh>(null)
   const liveGeometry = useRef<THREE.BufferGeometry | null>(null)
   const hoverEdge = useRef<THREE.LineSegments>(null)
+  const hoverFaceGeo = useRef<THREE.BufferGeometry>(null)
+  const hoverFaceMesh = useRef<THREE.Mesh>(null)
   const hoverPositions = useMemo(() => new Float32Array(6), [])
   const hoverRing = useMemo(() => createHoverRing(), [])
   const snap = useEngine()
@@ -504,6 +507,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
         hoverRing.position.set(position.x, position.y, position.z)
         hoverRing.visible = true
         if (hoverEdge.current) hoverEdge.current.visible = false
+        if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
       },
       edge(a, b) {
         const attribute = hoverEdge.current?.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
@@ -513,10 +517,18 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
         attribute.needsUpdate = true
         hoverEdge.current.visible = true
         hoverRing.visible = false
+        if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
+      },
+      face(mesh, faceIndex) {
+        const visible = writeFaceFill(hoverFaceGeo.current, mesh, faceIndex)
+        if (hoverFaceMesh.current) hoverFaceMesh.current.visible = visible
+        hoverRing.visible = false
+        if (hoverEdge.current) hoverEdge.current.visible = false
       },
       hide() {
         hoverRing.visible = false
         if (hoverEdge.current) hoverEdge.current.visible = false
+        if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
       },
     })
   }, [hoverRing, object.id])
@@ -654,6 +666,10 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             </bufferGeometry>
             <lineBasicMaterial color="#f0c27a" depthTest={markerUsesDepthTest(snap.view.viewMode)} depthWrite={false} />
           </lineSegments>
+          <mesh ref={hoverFaceMesh} visible={false} renderOrder={7} raycast={ignoreRaycast} frustumCulled={false}>
+            <bufferGeometry ref={hoverFaceGeo} />
+            <meshBasicMaterial color="#f0c27a" transparent opacity={0.55} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
+          </mesh>
         </>
       )}
       {object.mesh && snap.view.editorMode === 'edit' && snap.view.editTargetId === object.id && (
@@ -989,7 +1005,8 @@ function MeshOverlay({
     writeEdges(selectedEdgeGeo.current, live, split.selectedEdgeIndices)
     writePoints(pointGeo.current, live, split.idleVertexIndices)
     writePoints(selectedPointGeo.current, live, split.selectedVertexIndices)
-    const faceVisible = writeSelectedFace(faceGeo.current, live, current.find((item) => item.kind === 'face') ?? null)
+    const selectedFace = current.find((item) => item.kind === 'face') ?? null
+    const faceVisible = selectedFace ? writeFaceFill(faceGeo.current, live, selectedFace.index) : false
     if (faceMesh.current) faceMesh.current.visible = faceVisible
   }
 
@@ -1026,9 +1043,9 @@ function MeshOverlay({
         <bufferGeometry ref={selectedPointGeo} />
         <pointsMaterial ref={selectedPointMat} map={vertexMarkerTexture} color={SELECTED_MARKER_COLOR} size={7} sizeAttenuation={false} transparent depthTest={depthTest} depthWrite={false} />
       </points>
-      <mesh ref={faceMesh} visible={false} renderOrder={3} raycast={ignoreRaycast}>
+      <mesh ref={faceMesh} visible={false} renderOrder={8} raycast={ignoreRaycast} frustumCulled={false}>
         <bufferGeometry ref={faceGeo} />
-        <meshBasicMaterial color="#8ee0c6" transparent opacity={0.45} depthTest={depthTest} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+        <meshBasicMaterial color="#3dceb0" transparent opacity={0.72} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
     </group>
   )
@@ -1102,28 +1119,23 @@ function writePoints(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, 
   geometry.computeBoundingSphere()
 }
 
-function writeSelectedFace(
-  geometry: THREE.BufferGeometry | null,
-  mesh: EditableMesh,
-  selected: { kind: SubElementKind; index: number } | null,
-) {
-  if (!geometry || selected?.kind !== 'face') return false
-  const face = mesh.faces[selected.index]
-  if (!face || face.length < 3) return false
-  const normal = faceNormal(mesh, selected.index)
-  const triangles = Math.max(face.length - 2, 0)
-  const attribute = ensurePositions(geometry, triangles * 9)
+function writeFaceFill(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, faceIndex: number) {
+  if (!geometry) return false
+  const corners = faceTriangleCorners(mesh, faceIndex)
+  if (corners.length === 0) return false
+  const normal = faceNormal(mesh, faceIndex)
+  const attribute = ensurePositions(geometry, corners.length * 9)
   const array = attribute.array as Float32Array
   let offset = 0
-  for (let i = 1; i < face.length - 1; i += 1) {
-    for (const corner of [0, i, i + 1]) {
-      const point = mesh.positions[face[corner]]
-      array[offset++] = point.x + normal.x * 0.004
-      array[offset++] = point.y + normal.y * 0.004
-      array[offset++] = point.z + normal.z * 0.004
+  for (const [a, b, c] of corners) {
+    for (const point of [a, b, c]) {
+      array[offset++] = point.x + normal.x * 0.02
+      array[offset++] = point.y + normal.y * 0.02
+      array[offset++] = point.z + normal.z * 0.02
     }
   }
   attribute.needsUpdate = true
+  geometry.setDrawRange(0, offset / 3)
   geometry.computeBoundingSphere()
   return true
 }
@@ -1407,7 +1419,8 @@ function ScreenSubPicker() {
       if (hit?.kind === 'vertex' || hit?.kind === 'edge') stickyPick = { kind: hit.kind, index: hit.index }
       else stickyPick = null
       if (!painter) return hit
-      if (!hit || hit.kind === 'face') painter.hide()
+      if (!hit) painter.hide()
+      else if (hit.kind === 'face') painter.face(object.mesh, hit.index)
       else if (hit.kind === 'vertex') painter.vertex(object.mesh.positions[hit.index])
       else {
         const edge = meshEdges(object.mesh)[hit.index]

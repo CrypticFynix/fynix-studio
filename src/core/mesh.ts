@@ -305,6 +305,8 @@ export function transformSubElement(
   const target: EditableMesh = { positions: [], faces: [], edited: true }
   transformSubElementInto(mesh, target, kind, index, change)
   target.faces = mesh.faces.map((face) => [...face])
+  target.holes = mesh.holes?.map((entry) => entry?.map((loop) => [...loop]))
+  target.wires = mesh.wires?.map((wire) => [...wire])
   return target
 }
 
@@ -328,6 +330,8 @@ export function transformSubElementInto(
     }
   }
   target.faces = source.faces
+  target.holes = source.holes
+  target.wires = source.wires
   target.edited = true
   const indices = elementVertexIndices(source, kind, index)
   if (indices.length === 0) throw new Error(`No ${kind} #${index} on this mesh.`)
@@ -352,7 +356,13 @@ export function moveVertices(mesh: EditableMesh, updates: Array<{ index: number;
     if (!positions[update.index]) throw new Error(`Vertex #${update.index} does not exist.`)
     positions[update.index] = { ...update.position }
   }
-  return { positions, faces: mesh.faces.map((face) => [...face]), edited: true }
+  return {
+    positions,
+    faces: mesh.faces.map((face) => [...face]),
+    holes: mesh.holes?.map((entry) => entry?.map((loop) => [...loop])),
+    wires: mesh.wires?.map((wire) => [...wire]),
+    edited: true,
+  }
 }
 
 export const SCREEN_PICK = {
@@ -385,9 +395,22 @@ export function pickSubElement(options: {
     screen: options.worldToScreen(options.localToWorld(position)),
   }))
   const facing = frontFacing(options.mesh, options.localToWorld, options.rayOrigin)
-  const vertexPool = facing.vertices.length > 0 ? facing.vertices : vertices.map((vertex) => vertex.index)
   const edges = meshEdges(options.mesh)
-  const edgePool = facing.edges.length > 0 ? facing.edges : edges
+  const visibleWires = facing.faces.length > 0
+    ? edges.filter((edge) => edge.faceIndices.length === 0 && wireOnFrontFace(options.mesh, edge, facing.faces))
+    : []
+  const vertexPool = facing.vertices.length > 0 ? [...facing.vertices] : vertices.map((vertex) => vertex.index)
+  if (facing.vertices.length > 0) {
+    const seen = new Set(vertexPool)
+    for (const edge of visibleWires) {
+      for (const index of [edge.a, edge.b]) {
+        if (seen.has(index)) continue
+        seen.add(index)
+        vertexPool.push(index)
+      }
+    }
+  }
+  const edgePool = facing.edges.length > 0 ? [...facing.edges, ...visibleWires] : edges
   const nearestVertex = (slop: number) => closestScreen(vertexPool.map((index) => vertices[index]).filter(Boolean), options.pointer, slop)
   const edgeDistance = (index: number) => {
     const edge = edges[index]
@@ -469,48 +492,57 @@ function frontFacing(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, ra
     }
   })
   const edges = meshEdges(mesh).filter((edge) => edge.faceIndices.some((face) => faces.has(face)))
-  return { vertices, edges }
+  return { vertices, edges, faces: [...faces] }
+}
+
+/** Triangles for one face. Holes are left open, so a ring does not cover its inner face. */
+export function faceTriangleCorners(mesh: EditableMesh, faceIndex: number): Array<[Vec3, Vec3, Vec3]> {
+  const face = mesh.faces[faceIndex]
+  if (!face || face.length < 3) return []
+  const holes = (mesh.holes?.[faceIndex] ?? []).filter((loop) => loop.length >= 3)
+  const frame = frameFromFace(mesh, faceIndex)
+  const corners: Array<[Vec3, Vec3, Vec3]> = []
+  const push = (a?: Vec3, b?: Vec3, c?: Vec3) => {
+    if (!a || !b || !c) return
+    if (frame && centroidInHoles(mesh, faceIndex, a, b, c, frame)) return
+    corners.push([a, b, c])
+  }
+  const convex = holes.length === 0 && frame != null && isConvexLoop(face.map((index) => projectUv(mesh.positions[index], frame)))
+  if (convex || !frame) {
+    for (let i = 1; i < face.length - 1; i += 1) push(mesh.positions[face[0]], mesh.positions[face[i]], mesh.positions[face[i + 1]])
+    return corners
+  }
+  const flat = [...face]
+  const coords: number[] = []
+  const holeIndices: number[] = []
+  for (const index of face) {
+    const uv = projectUv(mesh.positions[index], frame)
+    coords.push(uv.u, uv.v)
+  }
+  for (const hole of holes) {
+    holeIndices.push(flat.length)
+    for (const index of hole) {
+      flat.push(index)
+      const uv = projectUv(mesh.positions[index], frame)
+      coords.push(uv.u, uv.v)
+    }
+  }
+  const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : null, 2)
+  if (indices.length === 0) {
+    for (let i = 1; i < face.length - 1; i += 1) push(mesh.positions[face[0]], mesh.positions[face[i]], mesh.positions[face[i + 1]])
+    return corners
+  }
+  for (let i = 0; i < indices.length; i += 3) {
+    push(mesh.positions[flat[indices[i]]], mesh.positions[flat[indices[i + 1]]], mesh.positions[flat[indices[i + 2]]])
+  }
+  return corners
 }
 
 export function meshToTriangles(mesh: EditableMesh): Array<[Vec3, Vec3, Vec3, Vec3]> {
   const triangles: Array<[Vec3, Vec3, Vec3, Vec3]> = []
-  mesh.faces.forEach((face, faceIndex) => {
+  mesh.faces.forEach((_, faceIndex) => {
     const normal = faceNormal(mesh, faceIndex)
-    const holes = mesh.holes?.[faceIndex] ?? []
-    const frame = frameFromFace(mesh, faceIndex)
-    const convex = holes.length === 0 && frame != null && isConvexLoop(face.map((index) => projectUv(mesh.positions[index], frame)))
-    if (convex || !frame) {
-      for (let i = 1; i < face.length - 1; i += 1) {
-        const a = mesh.positions[face[0]]
-        const b = mesh.positions[face[i]]
-        const c = mesh.positions[face[i + 1]]
-        if (a && b && c) triangles.push([a, b, c, normal])
-      }
-      return
-    }
-    const flat = [...face]
-    const coords: number[] = []
-    const holeIndices: number[] = []
-    for (const index of face) {
-      const uv = projectUv(mesh.positions[index], frame)
-      coords.push(uv.u, uv.v)
-    }
-    for (const hole of holes) {
-      holeIndices.push(flat.length)
-      for (const index of hole) {
-        flat.push(index)
-        const uv = projectUv(mesh.positions[index], frame)
-        coords.push(uv.u, uv.v)
-      }
-    }
-    const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : null, 2)
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = mesh.positions[flat[indices[i]]]
-      const b = mesh.positions[flat[indices[i + 1]]]
-      const c = mesh.positions[flat[indices[i + 2]]]
-      if (!a || !b || !c) continue
-      triangles.push([a, b, c, normal])
-    }
+    for (const [a, b, c] of faceTriangleCorners(mesh, faceIndex)) triangles.push([a, b, c, normal])
   })
   return triangles
 }
@@ -532,19 +564,22 @@ function isConvexLoop(points: Array<{ u: number; v: number }>) {
 }
 
 function raycastMesh(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, origin: Vec3, direction: Vec3) {
-  let best: { faceIndex: number; t: number; point: Vec3 } | null = null
+  let best: { faceIndex: number; t: number; area: number; point: Vec3 } | null = null
   for (let faceIndex = 0; faceIndex < mesh.faces.length; faceIndex += 1) {
-    const face = mesh.faces[faceIndex]
-    for (let i = 1; i < face.length - 1; i += 1) {
-      const a = localToWorld(mesh.positions[face[0]])
-      const b = localToWorld(mesh.positions[face[i]])
-      const c = localToWorld(mesh.positions[face[i + 1]])
+    for (const [a0, b0, c0] of faceTriangleCorners(mesh, faceIndex)) {
+      const a = localToWorld(a0)
+      const b = localToWorld(b0)
+      const c = localToWorld(c0)
       const t = rayTriangle(origin, direction, a, b, c)
       if (t == null || t < EPS) continue
-      if (!best || t < best.t) {
+      const area = triangleArea(a0, b0, c0)
+      const closer = !best || t < best.t - 1e-4
+      const coplanarTie = best != null && Math.abs(t - best.t) <= 1e-4 && area < best.area
+      if (closer || coplanarTie) {
         best = {
           faceIndex,
           t,
+          area,
           point: {
             x: origin.x + direction.x * t,
             y: origin.y + direction.y * t,
@@ -555,6 +590,51 @@ function raycastMesh(mesh: EditableMesh, localToWorld: (point: Vec3) => Vec3, or
     }
   }
   return best
+}
+
+function triangleArea(a: Vec3, b: Vec3, c: Vec3) {
+  const ab = sub(b, a)
+  const ac = sub(c, a)
+  const normal = cross(ab, ac)
+  return Math.hypot(normal.x, normal.y, normal.z) * 0.5
+}
+
+function centroidInHoles(mesh: EditableMesh, faceIndex: number, a: Vec3, b: Vec3, c: Vec3, frame: NonNullable<ReturnType<typeof frameFromFace>>) {
+  const uv = projectUv({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3, z: (a.z + b.z + c.z) / 3 }, frame)
+  for (const hole of mesh.holes?.[faceIndex] ?? []) {
+    const polygon = hole.map((index) => projectUv(mesh.positions[index], frame))
+    if (polygon.length < 3 || !pointInPolygonUv(uv, polygon)) continue
+    let onEdge = false
+    for (let index = 0; index < polygon.length; index += 1) {
+      if (segmentDistance(uv, polygon[index], polygon[(index + 1) % polygon.length]) < 1e-4) onEdge = true
+    }
+    if (!onEdge) return true
+  }
+  return false
+}
+
+function wireOnFrontFace(mesh: EditableMesh, edge: MeshEdge, faces: number[]) {
+  const a = mesh.positions[edge.a]
+  const b = mesh.positions[edge.b]
+  if (!a || !b) return false
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }
+  return faces.some((faceIndex) => pointStrictlyInsideFace(mesh, faceIndex, mid) || pointOnFaceBoundary(mesh, faceIndex, mid))
+}
+
+function pointOnFaceBoundary(mesh: EditableMesh, faceIndex: number, point: Vec3) {
+  const frame = frameFromFace(mesh, faceIndex)
+  if (!frame) return false
+  const delta = { x: point.x - frame.origin.x, y: point.y - frame.origin.y, z: point.z - frame.origin.z }
+  if (Math.abs(delta.x * frame.normal.x + delta.y * frame.normal.y + delta.z * frame.normal.z) > 1e-3) return false
+  const uv = projectUv(point, frame)
+  const loops = [mesh.faces[faceIndex] ?? [], ...(mesh.holes?.[faceIndex] ?? [])]
+  for (const loop of loops) {
+    const polygon = loop.map((index) => projectUv(mesh.positions[index], frame))
+    for (let index = 0; index < polygon.length; index += 1) {
+      if (segmentDistance(uv, polygon[index], polygon[(index + 1) % polygon.length]) < 1e-3) return true
+    }
+  }
+  return false
 }
 
 function rayTriangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) {

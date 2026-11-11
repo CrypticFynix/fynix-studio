@@ -196,6 +196,8 @@ export type ToolDefinition = {
   description: string
   undoable: boolean
   inputSchema: JsonSchema
+  /** Present when the command result `data` carries fields an agent should read back. */
+  outputSchema?: JsonSchema
 }
 
 export type Bounds = {
@@ -280,7 +282,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.4'
+  version: '0.7.5'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]

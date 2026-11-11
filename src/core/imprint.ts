@@ -9,7 +9,9 @@ type Pt = { x: number; y: number }
 /**
  * Split `faceIndex` by the given polylines, in the mesh's local space.
  * A chord across the face becomes two faces sharing an edge.
- * A closed loop strictly inside the face becomes its own face, and the outer face keeps that loop as a hole.
+ * A closed loop on the face becomes its own face, and the host keeps that loop as a hole.
+ * An open stroke that does not reach both sides stays a selectable wire and does not split the face.
+ * Nested, disjoint, and crossing loops are resolved on the face plane. Existing holes stay holes.
  * Strokes that leave the face are clipped to it. A stroke that misses the face entirely throws.
  */
 export function imprintFace(mesh: EditableMesh, faceIndex: number, polylines: Vec3[][]): EditableMesh {
@@ -17,35 +19,48 @@ export function imprintFace(mesh: EditableMesh, faceIndex: number, polylines: Ve
   const face = mesh.faces[faceIndex]
   if (!frame || !face || face.length < 3) throw new Error(`Face #${faceIndex} does not exist.`)
   const polygon = face.map((index) => toPt(projectUv(mesh.positions[index], frame)))
+  const existingHoles = (mesh.holes?.[faceIndex] ?? []).filter((loop) => loop.length >= 3)
+  const holePolygons = existingHoles.map((loop) => loop.map((index) => toPt(projectUv(mesh.positions[index], frame))))
   const clipped = polylines.flatMap((polyline) => clipStroke(polyline.map((point) => toPt(projectUv(point, frame))), polygon))
   const useful = clipped.filter((stroke) => stroke.length >= 2)
   if (useful.length === 0) throw new Error('That stroke is outside the face.')
 
-  const built = buildArrangement(polygon, useful, face)
-  const regions = extractRegions(built.points, built.edges)
+  const built = buildArrangement(polygon, useful, face, existingHoles.map((loop, index) => ({ indices: loop, points: holePolygons[index] })))
+  const peeled = peelDangling(built.edges)
+  const regions = extractRegions(built.points, peeled.edges)
   if (regions.length === 0) throw new Error('That stroke did not change the face.')
 
+  const samples = regions.map((region) => interiorPoint(region.loop.map((id) => built.points[id])))
+  const isVoid = samples.map((sample) => holePolygons.some((hole) => strictlyInside(sample, hole)))
+  const material = new Set<number>()
+  isVoid.forEach((voidRegion, index) => {
+    if (!voidRegion) material.add(index)
+  })
+  if (material.size === 0) throw new Error('That stroke is outside the face.')
+
+  const containedBy = (index: number, otherIndex: number) => {
+    if (otherIndex === index || regions[otherIndex].area <= regions[index].area + AREA_EPS) return false
+    if (sharesEdge(regions[index].loop, regions[otherIndex].loop)) return false
+    return pointInPolygon(samples[index], regions[otherIndex].loop.map((id) => built.points[id]))
+  }
   const holesOf = new Map<number, number[][]>()
   const isHole = new Set<number>()
   regions.forEach((region, index) => {
-    const sample = centroid(region.loop.map((id) => built.points[id]))
+    if (isVoid[index] && regions.some((_, other) => isVoid[other] && containedBy(index, other))) return
     let parent = -1
     let parentArea = Infinity
-    regions.forEach((other, otherIndex) => {
-      if (otherIndex === index || other.area <= region.area + AREA_EPS) return
-      if (!pointInPolygon(sample, other.loop.map((id) => built.points[id]))) return
-      if (sharesEdge(region.loop, other.loop)) return
-      if (other.area < parentArea) {
+    regions.forEach((_, otherIndex) => {
+      if (!material.has(otherIndex) || !containedBy(index, otherIndex)) return
+      if (regions[otherIndex].area < parentArea) {
         parent = otherIndex
-        parentArea = other.area
+        parentArea = regions[otherIndex].area
       }
     })
-    if (parent >= 0) {
-      isHole.add(index)
-      const existing = holesOf.get(parent) ?? []
-      existing.push([...region.loop].reverse())
-      holesOf.set(parent, existing)
-    }
+    if (parent < 0) return
+    isHole.add(index)
+    const existing = holesOf.get(parent) ?? []
+    existing.push(asHole(region.loop, built.points))
+    holesOf.set(parent, existing)
   })
 
   const positions = mesh.positions.map((position) => ({ ...position }))
@@ -57,27 +72,46 @@ export function imprintFace(mesh: EditableMesh, faceIndex: number, polylines: Ve
 
   const replacement: number[][] = []
   const replacementHoles: Array<number[][] | undefined> = []
-  regions.forEach((region, index) => {
-    if (isHole.has(index)) return
-    replacement.push(region.loop.map((id) => built.points[id].meshIndex!))
-    const holes = holesOf.get(index)?.map((loop) => loop.map((id) => built.points[id].meshIndex!))
-    replacementHoles.push(holes && holes.length > 0 ? holes : undefined)
+  const emit = (index: number) => {
+    replacement.push(cleanLoop(regions[index].loop).map((id) => built.points[id].meshIndex!))
+    const merged = mergeTouchingLoops(holesOf.get(index) ?? []).map((loop) => cleanLoop(loop).map((id) => built.points[id].meshIndex!))
+    replacementHoles.push(merged.length > 0 ? merged : undefined)
+  }
+  regions.forEach((_, index) => {
+    if (material.has(index) && !isHole.has(index)) emit(index)
   })
-  regions.forEach((region, index) => {
-    if (!isHole.has(index)) return
-    replacement.push(region.loop.map((id) => built.points[id].meshIndex!))
-    replacementHoles.push(undefined)
+  regions.forEach((_, index) => {
+    if (material.has(index) && isHole.has(index)) emit(index)
   })
+  if (replacement.length === 0) throw new Error('That stroke did not change the face.')
+
+  const wireChains = chainWires(peeled.wires.filter((edge) => wireInsideFace(built.points, edge, polygon, holePolygons)))
+    .map((chain) => chain.map((id) => built.points[id].meshIndex!))
+    .filter((chain) => chain.length >= 2 && new Set(chain).size >= 2)
+  const unchanged = replacement.length === 1 && wireChains.length === 0 && sameLoops(existingHoles, replacementHoles[0] ?? []) && sameLoops([face], [replacement[0]])
+  if (unchanged) throw new Error('That stroke did not change the face.')
+
+  const originalArea = Math.abs(signedArea(polygon)) - holePolygons.reduce((sum, hole) => sum + Math.abs(signedArea(hole)), 0)
+  let nextArea = 0
+  regions.forEach((region, index) => {
+    if (!material.has(index)) return
+    const holeArea = (holesOf.get(index) ?? []).reduce((sum, loop) => sum + Math.abs(signedArea(loop.map((id) => built.points[id]))), 0)
+    nextArea += region.area - holeArea
+  })
+  if (Math.abs(nextArea - originalArea) > Math.max(1e-3, Math.abs(originalArea) * 0.02)) {
+    throw new Error('That stroke could not be imprinted without corrupting the face.')
+  }
 
   const faces = mesh.faces.filter((_, index) => index !== faceIndex)
   const holes = (mesh.holes ?? mesh.faces.map(() => undefined)).filter((_, index) => index !== faceIndex)
   faces.splice(faceIndex, 0, ...replacement)
   holes.splice(faceIndex, 0, ...replacementHoles)
+  const wires = [...(mesh.wires?.map((wire) => [...wire]) ?? []), ...wireChains]
   const next: EditableMesh = {
     positions,
     faces,
     holes,
-    wires: mesh.wires?.map((wire) => [...wire]),
+    wires: wires.length > 0 ? wires : undefined,
     edited: true,
   }
   const resolved = built.splits.map((split) => ({ ...split, meshIndex: built.points[split.pointId].meshIndex! }))
@@ -88,7 +122,7 @@ export function imprintFace(mesh: EditableMesh, faceIndex: number, polylines: Ve
 type GraphPoint = Pt & { meshIndex: number | null }
 type Split = { a: number; b: number; t: number; pointId: number }
 
-function buildArrangement(polygon: Pt[], strokes: Pt[][], face: number[]) {
+function buildArrangement(polygon: Pt[], strokes: Pt[][], face: number[], holes: Array<{ indices: number[]; points: Pt[] }>) {
   const points: GraphPoint[] = []
   const keyOf = (point: Pt) => `${Math.round(point.x / WELD)}:${Math.round(point.y / WELD)}`
   const indexByKey = new Map<string, number>()
@@ -108,24 +142,154 @@ function buildArrangement(polygon: Pt[], strokes: Pt[][], face: number[]) {
   const boundary = polygon.map((point, index) => addPoint(point, face[index]))
   const rawEdges: Array<[number, number]> = []
   for (let index = 0; index < boundary.length; index += 1) rawEdges.push([boundary[index], boundary[(index + 1) % boundary.length]])
+  for (const hole of holes) {
+    const ids = hole.points.map((point, index) => addPoint(point, hole.indices[index]))
+    for (let index = 0; index < ids.length; index += 1) rawEdges.push([ids[index], ids[(index + 1) % ids.length]])
+  }
+  const originalCount = rawEdges.length
   for (const stroke of strokes) {
     const ids = stroke.map((point) => addPoint(point, null))
     for (let index = 0; index < ids.length - 1; index += 1) rawEdges.push([ids[index], ids[index + 1]])
-    if (stroke.length > 2 && samePoint(stroke[0], stroke[stroke.length - 1])) {
-      // already an open chain; the repeated endpoint welded, so the closing edge is the last segment
-    }
   }
 
-  const boundaryPairs = new Set(rawEdges.slice(0, boundary.length).map(([a, b]) => edgeKey(a, b)))
+  const originalPairs = new Set(rawEdges.slice(0, originalCount).map(([a, b]) => edgeKey(a, b)))
   const splits: Split[] = []
   const edges = splitEdges(points, uniqueEdges(rawEdges), (edge, t, pointId) => {
-    if (!boundaryPairs.has(edgeKey(edge[0], edge[1]))) return
+    if (!originalPairs.has(edgeKey(edge[0], edge[1]))) return
     const a = points[edge[0]].meshIndex
     const b = points[edge[1]].meshIndex
     if (a == null || b == null) return
+    if (splits.some((split) => split.pointId === pointId && edgeKey(split.a, split.b) === edgeKey(a, b))) return
     splits.push({ a, b, t, pointId })
   })
   return { points, edges, splits }
+}
+
+function peelDangling(edges: Array<[number, number]>) {
+  const remaining = edges.map((edge) => [edge[0], edge[1]] as [number, number])
+  const wires: Array<[number, number]> = []
+  let guard = remaining.length + 1
+  while (guard > 0) {
+    guard -= 1
+    const degree = new Map<number, number>()
+    for (const [a, b] of remaining) {
+      degree.set(a, (degree.get(a) ?? 0) + 1)
+      degree.set(b, (degree.get(b) ?? 0) + 1)
+    }
+    const index = remaining.findIndex(([a, b]) => (degree.get(a) ?? 0) <= 1 || (degree.get(b) ?? 0) <= 1)
+    if (index < 0) break
+    wires.push(remaining[index])
+    remaining.splice(index, 1)
+  }
+  return { edges: remaining, wires }
+}
+
+function chainWires(edges: Array<[number, number]>) {
+  const unused = edges.map((edge) => [edge[0], edge[1]] as [number, number])
+  const chains: number[][] = []
+  while (unused.length > 0) {
+    const first = unused.pop()
+    if (!first) break
+    const chain = [first[0], first[1]]
+    let extended = true
+    while (extended) {
+      extended = false
+      for (let index = 0; index < unused.length; index += 1) {
+        const [a, b] = unused[index]
+        if (a === chain[chain.length - 1]) chain.push(b)
+        else if (b === chain[chain.length - 1]) chain.push(a)
+        else if (a === chain[0]) chain.unshift(b)
+        else if (b === chain[0]) chain.unshift(a)
+        else continue
+        unused.splice(index, 1)
+        extended = true
+        break
+      }
+    }
+    chains.push(chain)
+  }
+  return chains
+}
+
+function wireInsideFace(points: GraphPoint[], edge: [number, number], polygon: Pt[], holes: Pt[][]) {
+  const mid = { x: (points[edge[0]].x + points[edge[1]].x) / 2, y: (points[edge[0]].y + points[edge[1]].y) / 2 }
+  if (!pointInPolygon(mid, polygon) || onBoundary(mid, polygon)) return false
+  return !holes.some((hole) => strictlyInside(mid, hole))
+}
+
+function interiorPoint(loop: Pt[]): Pt {
+  for (let index = 0; index < loop.length; index += 1) {
+    const a = loop[index]
+    const b = loop[(index + 1) % loop.length]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
+    if (length < 1e-8) continue
+    const candidate = { x: (a.x + b.x) / 2 - (dy / length) * 5e-5, y: (a.y + b.y) / 2 + (dx / length) * 5e-5 }
+    if (pointInPolygon(candidate, loop) && !onBoundary(candidate, loop)) return candidate
+  }
+  return centroid(loop)
+}
+
+function strictlyInside(point: Pt, polygon: Pt[]) {
+  return pointInPolygon(point, polygon) && !onBoundary(point, polygon)
+}
+
+function asHole(loop: number[], points: GraphPoint[]) {
+  return signedArea(loop.map((id) => points[id])) > 0 ? [...loop].reverse() : [...loop]
+}
+
+function cleanLoop(loop: number[]) {
+  const next = loop.filter((id, index) => id !== loop[(index + 1) % loop.length])
+  return next.length >= 3 ? next : loop
+}
+
+function sameLoops(a: number[][], b: number[][]) {
+  const key = (loop: number[]) => [...loop].sort((left, right) => left - right).join(',')
+  const left = a.map(key).sort()
+  const right = b.map(key).sort()
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+/** Cancel edges shared by neighboring hole loops so crossing shapes leave one simple hole. */
+function mergeTouchingLoops(loops: number[][]) {
+  if (loops.length <= 1) return loops
+  const directed = new Map<string, { from: number; to: number }>()
+  for (const loop of loops) {
+    for (let index = 0; index < loop.length; index += 1) {
+      const from = loop[index]
+      const to = loop[(index + 1) % loop.length]
+      if (from === to) continue
+      const reverse = `${to}:${from}`
+      if (directed.has(reverse)) directed.delete(reverse)
+      else directed.set(`${from}:${to}`, { from, to })
+    }
+  }
+  const edges = [...directed.values()]
+  if (edges.length === loops.reduce((sum, loop) => sum + loop.length, 0)) return loops
+  const outgoing = new Map<number, Array<{ from: number; to: number }>>()
+  for (const edge of edges) {
+    const list = outgoing.get(edge.from) ?? []
+    list.push(edge)
+    outgoing.set(edge.from, list)
+  }
+  const used = new Set<string>()
+  const merged: number[][] = []
+  for (const edge of edges) {
+    if (used.has(`${edge.from}:${edge.to}`)) continue
+    const loop = [edge.from]
+    let current = edge
+    for (let guard = 0; guard <= edges.length; guard += 1) {
+      used.add(`${current.from}:${current.to}`)
+      if (current.to === edge.from) break
+      loop.push(current.to)
+      const next = (outgoing.get(current.to) ?? []).find((candidate) => !used.has(`${candidate.from}:${candidate.to}`))
+      if (!next) break
+      current = next
+    }
+    if (loop.length >= 3 && current.to === edge.from) merged.push(loop)
+  }
+  return merged.length > 0 ? merged : loops
 }
 
 function uniqueEdges(edges: Array<[number, number]>) {
@@ -143,13 +307,32 @@ function uniqueEdges(edges: Array<[number, number]>) {
 
 function splitEdges(points: GraphPoint[], edges: Array<[number, number]>, onBoundarySplit: (edge: [number, number], t: number, pointId: number) => void) {
   const cuts = edges.map(() => new Set<number>())
+  const dropOn = (edgeIndex: number, point: Pt) => {
+    const start = points[edges[edgeIndex][0]]
+    const end = points[edges[edgeIndex][1]]
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    const length = dx * dx + dy * dy
+    if (length < 1e-12) return
+    const t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / length
+    if (t <= WELD || t >= 1 - WELD) return
+    const nearest = { x: start.x + t * dx, y: start.y + t * dy }
+    if (Math.hypot(point.x - nearest.x, point.y - nearest.y) > WELD * 8) return
+    cuts[edgeIndex].add(addSplitPoint(points, nearest))
+  }
   for (let i = 0; i < edges.length; i += 1) {
     for (let j = i + 1; j < edges.length; j += 1) {
       const hit = segmentHit(points[edges[i][0]], points[edges[i][1]], points[edges[j][0]], points[edges[j][1]])
-      if (!hit) continue
-      const id = addSplitPoint(points, hit)
-      if (hit.t > WELD && hit.t < 1 - WELD) cuts[i].add(id)
-      if (hit.u > WELD && hit.u < 1 - WELD) cuts[j].add(id)
+      if (hit) {
+        const id = addSplitPoint(points, hit)
+        if (hit.t > WELD && hit.t < 1 - WELD) cuts[i].add(id)
+        if (hit.u > WELD && hit.u < 1 - WELD) cuts[j].add(id)
+        continue
+      }
+      dropOn(i, points[edges[j][0]])
+      dropOn(i, points[edges[j][1]])
+      dropOn(j, points[edges[i][0]])
+      dropOn(j, points[edges[i][1]])
     }
   }
   const result: Array<[number, number]> = []

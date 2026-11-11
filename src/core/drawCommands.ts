@@ -99,6 +99,7 @@ function commitShape(state: AppState, resolved: ResolvedPlane, points: Uv[], clo
     const obj = state.scene.objects[resolved.objectId]
     if (!obj?.mesh) fail('The drawing face is gone.')
     if (obj.locked) fail(`${obj.name} is locked.`)
+    const beforeFaces = obj.mesh.faces.length
     try {
       obj.mesh = imprintFace(obj.mesh, resolved.faceIndex, [closed ? [...worldPoints, worldPoints[0]] : worldPoints])
     } catch (error) {
@@ -106,7 +107,7 @@ function commitShape(state: AppState, resolved: ResolvedPlane, points: Uv[], clo
     }
     obj.mesh.edited = true
     state.scene.selection = [obj.id]
-    const faceIndex = newestFaceIndex(obj.mesh, worldPoints)
+    const faceIndex = obj.mesh.faces.length > beforeFaces ? newestFaceIndex(obj.mesh, worldPoints) : null
     if (closed && faceIndex != null) replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
     return { label: `Draw on ${obj.name}`, data: { id: obj.id, faceIndex } }
   }
@@ -228,6 +229,18 @@ const pointSchema = {
   properties: { u: { type: 'number' }, v: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
 } as const
 
+const drawnFaceSchema = {
+  type: 'object',
+  description: 'Command result data. faceIndex is the face the shape produced.',
+  properties: {
+    id: { type: 'string', description: 'Object that received the stroke, or the new sketch.' },
+    faceIndex: {
+      type: 'number',
+      description: 'Index of the new face. A closed shape drawn on a host face returns the inner face, so a later extrude_face can target it. Null when the stroke only imprints edges and does not split the face.',
+    },
+  },
+} as const
+
 export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'set_draw_plane',
@@ -255,7 +268,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_polyline',
     undoable: true,
-    description: 'Draw a polyline on the active drawing plane. points are {u,v} plane coordinates or {x,y,z} positions, which are projected onto the plane. closed true makes an n-gon face. On an object face the stroke is imprinted into the mesh; otherwise it becomes a Sketch or Line object.',
+    description: 'Draw a polyline on the active drawing plane. points are {u,v} plane coordinates or {x,y,z} positions, which are projected onto the plane. closed true makes an n-gon face. On an object face the stroke is imprinted: a closed loop splits out an inner face and leaves the host as a face with a hole, and an open edge-to-edge stroke splits the face in two. An open stroke that does not divide the face is a selectable edge. Returns data.faceIndex for the new face, or null when no face was created. Otherwise the stroke becomes a Sketch or Line object.',
+    outputSchema: drawnFaceSchema,
     inputSchema: {
       type: 'object',
       required: ['points'],
@@ -271,7 +285,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_line',
     undoable: true,
-    description: 'Draw a straight line between two points on the active drawing plane. Same point format as draw_polyline. On a face, the line splits that face.',
+    description: 'Draw a straight line between two points on the active drawing plane. Same point format as draw_polyline. On a face, a line that runs edge to edge splits that face and returns data.faceIndex for one of the new faces. A line that stops inside the face is imprinted as a selectable edge and returns faceIndex null.',
+    outputSchema: drawnFaceSchema,
     inputSchema: { type: 'object', required: ['a', 'b'], properties: { a: pointSchema, b: pointSchema } },
     run: (state, args) => {
       const resolved = resolveDrawPlane(state)
@@ -286,7 +301,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_rectangle',
     undoable: true,
-    description: 'Draw an axis-aligned rectangle on the active drawing plane from corner a to corner b, in plane coordinates {u,v}. Closed, so it becomes a face.',
+    description: 'Draw an axis-aligned rectangle on the active drawing plane from corner a to corner b, in plane coordinates {u,v}. Closed, so it becomes a face. On a host face, data.faceIndex is the new inner rectangle.',
+    outputSchema: drawnFaceSchema,
     inputSchema: { type: 'object', required: ['a', 'b'], properties: { a: pointSchema, b: pointSchema } },
     run: (state, args) => {
       const resolved = resolveDrawPlane(state)
@@ -296,7 +312,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_circle',
     undoable: true,
-    description: 'Draw a circle on the active drawing plane. center is {u,v}, radius is meters. segments defaults to 32. The result is one n-gon face that Extrude can turn into a solid.',
+    description: 'Draw a circle on the active drawing plane. center is {u,v}, radius is meters. segments defaults to 32. On a host face the circle becomes its own face and data.faceIndex is that inner face, ready for extrude_face. On an empty plane the result is one n-gon face.',
+    outputSchema: drawnFaceSchema,
     inputSchema: {
       type: 'object',
       required: ['center', 'radius'],
@@ -313,7 +330,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_arc',
     undoable: true,
-    description: 'Draw the arc that passes through three points a, through, and b on the active drawing plane. The result is an open wire.',
+    description: 'Draw the arc that passes through three points a, through, and b on the active drawing plane. The result is an open wire. On a host face it is a selectable edge unless it runs edge to edge and splits the face, in which case data.faceIndex is one of the new faces.',
+    outputSchema: drawnFaceSchema,
     inputSchema: { type: 'object', required: ['a', 'through', 'b'], properties: { a: pointSchema, through: pointSchema, b: pointSchema, segments: { type: 'number' } } },
     run: (state, args) => {
       const resolved = resolveDrawPlane(state)
@@ -325,7 +343,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'draw_polygon',
     undoable: true,
-    description: 'Draw a regular polygon on the active drawing plane. center is {u,v}, radius is meters, sides defaults to 6.',
+    description: 'Draw a regular polygon on the active drawing plane. center is {u,v}, radius is meters, sides defaults to 6. On a host face, data.faceIndex is the new inner face.',
+    outputSchema: drawnFaceSchema,
     inputSchema: {
       type: 'object',
       required: ['center', 'radius'],
@@ -355,7 +374,8 @@ export const DRAW_COMMANDS: CommandDef[] = [
   {
     name: 'split_face',
     undoable: true,
-    description: 'Imprint polylines onto a mesh face. points are local {x,y,z} positions, or pass polylines as an array of point arrays. Equivalent to drawing on that face. Example: a diagonal across a quad splits it into two triangles.',
+    description: 'Imprint polylines onto a mesh face. points are local {x,y,z} positions, or pass polylines as an array of point arrays. Equivalent to drawing on that face. A closed loop returns data.faceIndex for the new inner face. Example: a diagonal across a quad splits it into two triangles.',
+    outputSchema: drawnFaceSchema,
     inputSchema: {
       type: 'object',
       required: ['id', 'faceIndex'],
@@ -371,7 +391,7 @@ export const DRAW_COMMANDS: CommandDef[] = [
       const obj = resolveObject(state.scene, String(args.id))
       if (!obj.mesh) fail(`${obj.name} has no editable mesh.`)
       if (obj.locked) fail(`${obj.name} is locked.`)
-      const faceIndex = readNumber(args.faceIndex, 'faceIndex')
+      const hostFace = readNumber(args.faceIndex, 'faceIndex')
       const polylines: Vec3[][] = []
       if (Array.isArray(args.polylines)) {
         for (const line of args.polylines) {
@@ -382,13 +402,16 @@ export const DRAW_COMMANDS: CommandDef[] = [
         const points = args.points.map((point) => readVec(point))
         polylines.push(args.closed === true ? [...points, points[0]] : points)
       } else fail('Provide points or polylines.')
+      const beforeFaces = obj.mesh.faces.length
       try {
-        obj.mesh = imprintFace(obj.mesh, faceIndex, polylines)
+        obj.mesh = imprintFace(obj.mesh, hostFace, polylines)
       } catch (error) {
         fail(error instanceof Error ? error.message : 'Could not split that face.')
       }
       state.scene.selection = [obj.id]
-      return { label: `Split face #${faceIndex}`, data: { id: obj.id, faceIndex } }
+      const created = obj.mesh.faces.length > beforeFaces ? newestFaceIndex(obj.mesh, polylines.flat()) : null
+      if (created != null) replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: created })
+      return { label: `Split face #${hostFace}`, data: { id: obj.id, faceIndex: created } }
     },
   },
 ]
