@@ -43,7 +43,7 @@ export function normalize(a: Vec3): Vec3 {
 /** Axis-aligned drawing plane passing through `origin`. XY holds Z constant, and the others match. */
 export function axisPlaneFrame(plane: AxisPlaneName, origin: Vec3): PlaneFrame {
   if (plane === 'XY') return { origin: { ...origin }, normal: { x: 0, y: 0, z: 1 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 1, z: 0 } }
-  if (plane === 'XZ') return { origin: { ...origin }, normal: { x: 0, y: 1, z: 0 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 0, z: 1 } }
+  if (plane === 'XZ') return { origin: { ...origin }, normal: { x: 0, y: 1, z: 0 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 0, z: -1 } }
   return { origin: { ...origin }, normal: { x: 1, y: 0, z: 0 }, u: { x: 0, y: 1, z: 0 }, v: { x: 0, y: 0, z: 1 } }
 }
 

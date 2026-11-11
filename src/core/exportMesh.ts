@@ -104,7 +104,7 @@ export function sceneToGltf(scene: SceneState): string {
           false,
         )
       : null
-    const matIndex = materialFor(materialIndex, materials, obj.material, obj.primitive === 'plane')
+    const matIndex = materialFor(materialIndex, materials, obj.material, true)
     const attributes: Record<string, number> = { POSITION: positionAccessor.index }
     if (normalAccessor) attributes.NORMAL = normalAccessor.index
     const primitive: Record<string, unknown> = { attributes, material: matIndex, mode: 4 }

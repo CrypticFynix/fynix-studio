@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
-import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, meshRendersDoubleSided, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
+import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
 import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
@@ -597,7 +597,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               opacity={object.material.opacity}
               transparent={object.material.opacity < 0.999}
               depthWrite={object.material.opacity > 0.95}
-              side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
+              side={THREE.DoubleSide}
               polygonOffset
               polygonOffsetFactor={1}
               polygonOffsetUnits={1}
@@ -613,7 +613,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               emissive={object.material.emissive}
               emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
               depthWrite={object.material.opacity > 0.95}
-              side={object.mesh && !meshRendersDoubleSided(object.mesh) ? THREE.FrontSide : THREE.DoubleSide}
+              side={THREE.DoubleSide}
               polygonOffset
               polygonOffsetFactor={1}
               polygonOffsetUnits={1}
@@ -668,7 +668,18 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           </lineSegments>
           <mesh ref={hoverFaceMesh} visible={false} renderOrder={7} raycast={ignoreRaycast} frustumCulled={false}>
             <bufferGeometry ref={hoverFaceGeo} />
-            <meshBasicMaterial color="#f0c27a" transparent opacity={0.55} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
+            <meshBasicMaterial
+              color="#f0c27a"
+              transparent
+              opacity={0.55}
+              depthTest={markerUsesDepthTest(snap.view.viewMode)}
+              depthWrite={false}
+              depthFunc={THREE.LessEqualDepth}
+              side={THREE.DoubleSide}
+              polygonOffset
+              polygonOffsetFactor={-2}
+              polygonOffsetUnits={-2}
+            />
           </mesh>
         </>
       )}
@@ -1045,7 +1056,18 @@ function MeshOverlay({
       </points>
       <mesh ref={faceMesh} visible={false} renderOrder={8} raycast={ignoreRaycast} frustumCulled={false}>
         <bufferGeometry ref={faceGeo} />
-        <meshBasicMaterial color="#3dceb0" transparent opacity={0.72} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial
+          color="#3dceb0"
+          transparent
+          opacity={0.72}
+          depthTest={depthTest}
+          depthWrite={false}
+          depthFunc={THREE.LessEqualDepth}
+          side={THREE.DoubleSide}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
+        />
       </mesh>
     </group>
   )
@@ -1123,15 +1145,14 @@ function writeFaceFill(geometry: THREE.BufferGeometry | null, mesh: EditableMesh
   if (!geometry) return false
   const corners = faceTriangleCorners(mesh, faceIndex)
   if (corners.length === 0) return false
-  const normal = faceNormal(mesh, faceIndex)
   const attribute = ensurePositions(geometry, corners.length * 9)
   const array = attribute.array as Float32Array
   let offset = 0
   for (const [a, b, c] of corners) {
     for (const point of [a, b, c]) {
-      array[offset++] = point.x + normal.x * 0.02
-      array[offset++] = point.y + normal.y * 0.02
-      array[offset++] = point.z + normal.z * 0.02
+      array[offset++] = point.x
+      array[offset++] = point.y
+      array[offset++] = point.z
     }
   }
   attribute.needsUpdate = true

@@ -167,7 +167,30 @@ export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: num
     pushFace(faces, holes, [a, b, b2, a2])
   }
   if (closeBase) pushFace(faces, holes, [...face].reverse())
+  if (closeBase) orientClosedExtrusion(positions, faces, holes, faceIndex, mesh.faces.length)
   return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
+}
+
+/** A free sheet becomes a solid. Cap, base, and walls must point out of that solid for either pull direction. */
+function orientClosedExtrusion(
+  positions: Vec3[],
+  faces: number[][],
+  holes: Array<number[][] | undefined> | undefined,
+  capIndex: number,
+  appendedFrom: number,
+) {
+  const cap = faces[capIndex]
+  const base = faces[faces.length - 1]
+  if (!cap || !base || cap.length < 3 || base.length < 3) return
+  const capCenter = average(cap.map((index) => positions[index]))
+  const baseCenter = average(base.map((index) => positions[index]))
+  const delta = { x: capCenter.x - baseCenter.x, y: capCenter.y - baseCenter.y, z: capCenter.z - baseCenter.z }
+  if (Math.hypot(delta.x, delta.y, delta.z) < 1e-8) return
+  const normal = polygonNormal(cap.map((index) => positions[index]))
+  if (normal.x * delta.x + normal.y * delta.y + normal.z * delta.z >= 0) return
+  faces[capIndex] = [...cap].reverse()
+  if (holes?.[capIndex]) holes[capIndex] = holes[capIndex]!.map((loop) => [...loop].reverse())
+  for (let index = appendedFrom; index < faces.length; index += 1) faces[index] = [...faces[index]].reverse()
 }
 
 type ExtrusionExit = { faceIndex: number; points: Vec3[] }
