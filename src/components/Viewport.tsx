@@ -1,6 +1,6 @@
 import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
@@ -86,6 +86,7 @@ export function Viewport() {
   const snap = useEngine()
   const keymap = useKeymap()
   const seenExtrude = useRef(0)
+  const shadowLight = useRef<THREE.DirectionalLight>(null)
   useEffect(() => {
     const arm = snap.view.extrudeArm
     if (!arm || arm.nonce === seenExtrude.current) return
@@ -123,19 +124,15 @@ export function Viewport() {
         <hemisphereLight args={['#d5e2ff', '#3a2a22', 0.55]} />
         <ambientLight intensity={0.28} />
         <directionalLight
-          position={[7, 11, 6]}
+          ref={shadowLight}
           intensity={2.4}
           castShadow
           shadow-mapSize-width={2048}
           shadow-mapSize-height={2048}
-          shadow-camera-near={1}
-          shadow-camera-far={40}
-          shadow-camera-left={-12}
-          shadow-camera-right={12}
-          shadow-camera-top={12}
-          shadow-camera-bottom={-12}
-          shadow-bias={-0.00025}
+          shadow-bias={-0.00015}
+          shadow-normalBias={0.02}
         />
+        <FitDirectionalShadow light={shadowLight} />
         <directionalLight position={[-6, 4, -3]} intensity={0.45} color="#9eb6ff" />
         <StageGuides />
         <SceneNodes parentId={null} />
@@ -230,6 +227,49 @@ function RestoreWorldUp() {
     }
     previous.current = next
   }, [camera, controls, snap.view.editorMode])
+  return null
+}
+
+const SHADOW_DIRECTION = new THREE.Vector3(7, 11, 6)
+
+/** Size the shadow map to the meshes so a close-up face keeps a sharp contact shadow. */
+function FitDirectionalShadow({ light }: { light: RefObject<THREE.DirectionalLight | null> }) {
+  const scene = useThree((state) => state.scene)
+  const snap = useEngine()
+  const summary = useMemo(() => summarize(snap.scene), [snap.scene])
+  useLayoutEffect(() => {
+    const lamp = light.current
+    if (!lamp) return
+    if (!lamp.target.parent) scene.add(lamp.target)
+    const box = new THREE.Box3()
+    let any = false
+    for (const object of summary.objects) {
+      if (object.kind !== 'mesh' || !object.visible) continue
+      box.expandByPoint(new THREE.Vector3(object.bounds.min.x, object.bounds.min.y, object.bounds.min.z))
+      box.expandByPoint(new THREE.Vector3(object.bounds.max.x, object.bounds.max.y, object.bounds.max.z))
+      any = true
+    }
+    if (!any) box.setFromCenterAndSize(new THREE.Vector3(0, 1, 0), new THREE.Vector3(4, 3, 4))
+    box.expandByPoint(new THREE.Vector3(box.min.x, Math.min(box.min.y, 0), box.min.z))
+    box.expandByScalar(0.4)
+    const center = box.getCenter(new THREE.Vector3())
+    const radius = THREE.MathUtils.clamp(box.getBoundingSphere(new THREE.Sphere()).radius, 1.8, 36)
+    const direction = lamp.position.clone().sub(lamp.target.position)
+    if (direction.lengthSq() < 1e-4) direction.copy(SHADOW_DIRECTION)
+    direction.normalize()
+    lamp.target.position.copy(center)
+    lamp.position.copy(center).addScaledVector(direction, radius * 2.4 + 8)
+    const camera = lamp.shadow.camera
+    camera.left = -radius
+    camera.right = radius
+    camera.top = radius
+    camera.bottom = -radius
+    camera.near = 0.5
+    camera.far = radius * 5 + 16
+    camera.updateProjectionMatrix()
+    lamp.target.updateMatrixWorld()
+    lamp.updateMatrixWorld()
+  }, [light, scene, summary])
   return null
 }
 
@@ -598,6 +638,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               transparent={object.material.opacity < 0.999}
               depthWrite={object.material.opacity > 0.95}
               side={THREE.DoubleSide}
+              shadowSide={THREE.FrontSide}
               polygonOffset
               polygonOffsetFactor={1}
               polygonOffsetUnits={1}
@@ -614,6 +655,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
               emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
               depthWrite={object.material.opacity > 0.95}
               side={THREE.DoubleSide}
+              shadowSide={THREE.FrontSide}
               polygonOffset
               polygonOffsetFactor={1}
               polygonOffsetUnits={1}

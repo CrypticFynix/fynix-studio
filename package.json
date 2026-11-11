@@ -2,7 +2,7 @@
   "name": "fynix-studio",
   "productName": "Fynix Studio",
   "private": true,
-  "version": "0.7.6",
+  "version": "0.7.7",
   "type": "module",
   "description": "Fynix Studio is a desktop 3D studio where people and AI agents edit the same scene through one command bus.",
   "main": "electron/main.js",

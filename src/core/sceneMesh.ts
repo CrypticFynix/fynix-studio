@@ -26,6 +26,7 @@ export function buildStandardMaterial(material: MaterialProps) {
     emissiveIntensity: material.emissiveIntensity,
     depthWrite: material.opacity >= 0.999,
     side: THREE.DoubleSide,
+    shadowSide: THREE.FrontSide,
   })
 }
 
