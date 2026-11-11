@@ -450,7 +450,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   const hoverFaceGeo = useRef<THREE.BufferGeometry>(null)
   const hoverFaceMesh = useRef<THREE.Mesh>(null)
   const hoverPositions = useMemo(() => new Float32Array(6), [])
-  const hoverRing = useMemo(() => createHoverRing(), [])
+  const hoverVertex = useMemo(() => createHoverVertex(), [])
   const snap = useEngine()
   const camera = useThree((state) => state.camera)
   const size = useThree((state) => state.size)
@@ -487,10 +487,10 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   useEffect(() => () => wireGeometry?.dispose(), [wireGeometry])
   useEffect(() => () => structureEdges?.dispose(), [structureEdges])
   useEffect(() => () => {
-    const material = hoverRing.material
-    material.map?.dispose()
-    material.dispose()
-  }, [hoverRing])
+    hoverVertex.geometry.dispose()
+    const material = hoverVertex.material
+    if (!Array.isArray(material)) material.dispose()
+  }, [hoverVertex])
 
   useLayoutEffect(() => {
     const node = ref.current
@@ -544,8 +544,10 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   useLayoutEffect(() => {
     return registerSubHover(object.id, {
       vertex(position) {
-        hoverRing.position.set(position.x, position.y, position.z)
-        hoverRing.visible = true
+        const attribute = hoverVertex.geometry.getAttribute('position') as THREE.BufferAttribute
+        attribute.setXYZ(0, position.x, position.y, position.z)
+        attribute.needsUpdate = true
+        hoverVertex.visible = true
         if (hoverEdge.current) hoverEdge.current.visible = false
         if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
       },
@@ -556,22 +558,22 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
         attribute.setXYZ(1, b.x, b.y, b.z)
         attribute.needsUpdate = true
         hoverEdge.current.visible = true
-        hoverRing.visible = false
+        hoverVertex.visible = false
         if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
       },
       face(mesh, faceIndex) {
         const visible = writeFaceFill(hoverFaceGeo.current, mesh, faceIndex)
         if (hoverFaceMesh.current) hoverFaceMesh.current.visible = visible
-        hoverRing.visible = false
+        hoverVertex.visible = false
         if (hoverEdge.current) hoverEdge.current.visible = false
       },
       hide() {
-        hoverRing.visible = false
+        hoverVertex.visible = false
         if (hoverEdge.current) hoverEdge.current.visible = false
         if (hoverFaceMesh.current) hoverFaceMesh.current.visible = false
       },
     })
-  }, [hoverRing, object.id])
+  }, [hoverVertex, object.id])
 
   useLayoutEffect(() => {
     const mesh = meshRef.current
@@ -701,7 +703,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
       )}
       {geometry && (
         <>
-          <primitive object={hoverRing} />
+          <primitive object={hoverVertex} />
           <lineSegments ref={hoverEdge} visible={false} renderOrder={11} raycast={ignoreRaycast}>
             <bufferGeometry>
               <bufferAttribute attach="attributes-position" args={[hoverPositions, 3]} />
@@ -797,7 +799,7 @@ function SelectionBar() {
     { tool: 'line', label: 'Line — click points, Enter to finish', icon: LineToolIcon },
     { tool: 'freehand', label: 'Freehand — drag', icon: FreehandToolIcon },
     { tool: 'rectangle', label: 'Rectangle — drag', icon: RectangleToolIcon },
-    { tool: 'circle', label: 'Circle — drag from center', icon: CircleToolIcon },
+    { tool: 'circle', label: 'Circle — click center, click edge', icon: CircleToolIcon },
     { tool: 'arc', label: 'Arc — three clicks', icon: ArcToolIcon },
     { tool: 'polygon', label: 'Polygon — drag from center', icon: PolygonToolIcon },
   ]
@@ -1521,34 +1523,24 @@ function ScreenSubPicker() {
   return null
 }
 
-function createHoverRing() {
-  const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 64
-  const context = canvas.getContext('2d')
-  if (context) {
-    context.clearRect(0, 0, 64, 64)
-    context.strokeStyle = '#f0c27a'
-    context.lineWidth = 5
-    context.beginPath()
-    context.arc(32, 32, 22, 0, Math.PI * 2)
-    context.stroke()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  const material = new THREE.SpriteMaterial({
-    map: texture,
-    color: '#f0c27a',
+function createHoverVertex() {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3))
+  const material = new THREE.PointsMaterial({
+    map: vertexMarkerTexture,
+    color: SELECTED_MARKER_COLOR,
+    size: 8,
+    sizeAttenuation: false,
+    transparent: true,
     depthTest: false,
     depthWrite: false,
-    transparent: true,
-    sizeAttenuation: false,
   })
-  const sprite = new THREE.Sprite(material)
-  sprite.scale.set(0.03, 0.03, 1)
-  sprite.visible = false
-  sprite.renderOrder = 12
-  sprite.raycast = ignoreRaycast
-  return sprite
+  const points = new THREE.Points(geometry, material)
+  points.visible = false
+  points.renderOrder = 12
+  points.frustumCulled = false
+  points.raycast = ignoreRaycast
+  return points
 }
 
 const viewAxisCanvas: { current: HTMLCanvasElement | null } = { current: null }

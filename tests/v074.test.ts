@@ -33,7 +33,7 @@ describe('live draw preview', () => {
     expect(rectangle[2]).toEqual({ u: 1.2, v: 0.4 })
 
     resetStroke('circle')
-    strokePointerDown({ u: 0, v: 0 }, 'circle')
+    strokeClick({ u: 0, v: 0 }, 'circle', false)
     strokePointerMove({ u: 0.5, v: 0 }, 'circle')
     const circle = previewPoints('circle', strokeState().points, strokeState().hover)
     expect(circle.length).toBeGreaterThan(8)

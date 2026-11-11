@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { worldDrawFrame } from '../core/drawCommands.ts'
-import { collectDrawReferences, resolveDrawSnap, type DrawRef } from '../core/drawSnap.ts'
+import { collectDrawReferences, resolveDrawSnap, type DrawRef, type GuideSegment } from '../core/drawSnap.ts'
 import { drawModeAfterOrbit, orbitGestureExitsDraw } from '../core/drawSession.ts'
 import { frameFromFace, placeUv, projectUv, rayHitPlane, type Uv } from '../core/drawPlane.ts'
 import { previewPoints } from '../core/drawPreview.ts'
@@ -188,8 +188,6 @@ function DrawPreview() {
   const camera = useThree((state) => state.camera)
   const geometry = useMemo(() => new THREE.BufferGeometry(), [])
   const guideGeometry = useMemo(() => new THREE.BufferGeometry(), [])
-  const axisGeometry = useMemo(() => new THREE.BufferGeometry(), [])
-  const acquiredGeometry = useMemo(() => new THREE.BufferGeometry(), [])
   const previewLine = useMemo(() => {
     const material = new THREE.LineBasicMaterial({ color: '#ffe14a', depthTest: false, depthWrite: false, transparent: true, toneMapped: false })
     const line = new THREE.Line(geometry, material)
@@ -200,49 +198,20 @@ function DrawPreview() {
   }, [geometry])
   const guideLine = useMemo(() => {
     const material = new THREE.LineDashedMaterial({
-      color: '#d5e2f2',
-      dashSize: 0.18,
-      gapSize: 0.11,
+      color: '#b7c3d4',
+      dashSize: 0.07,
+      gapSize: 0.05,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.55,
       depthTest: false,
     })
     const line = new THREE.LineSegments(guideGeometry, material)
     line.raycast = ignoreRaycast
     line.frustumCulled = false
+    line.visible = false
+    line.renderOrder = 28
     return line
   }, [guideGeometry])
-  const axisLine = useMemo(() => {
-    const line = new THREE.Line(axisGeometry, new THREE.LineBasicMaterial({ color: '#ffd36a', transparent: true, opacity: 0.95, depthTest: false }))
-    line.raycast = ignoreRaycast
-    line.frustumCulled = false
-    line.visible = false
-    return line
-  }, [axisGeometry])
-  const acquiredDots = useMemo(() => {
-    const points = new THREE.Points(
-      acquiredGeometry,
-      new THREE.PointsMaterial({ color: '#d5deea', size: 7, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.9 }),
-    )
-    points.raycast = ignoreRaycast
-    points.frustumCulled = false
-    return points
-  }, [acquiredGeometry])
-  const textures = useMemo(() => ({
-    endpoint: markerTexture('endpoint', '#f0c27a'),
-    midpoint: markerTexture('midpoint', '#8ec5ff'),
-    center: markerTexture('center', '#d7efe4'),
-    guide: markerTexture('guide', '#f0c27a'),
-    intersection: markerTexture('intersection', '#f3d48a'),
-    axis: markerTexture('axis', '#e7c98a'),
-  }), [])
-  const snapMark = useMemo(() => {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures.endpoint, depthTest: false, depthWrite: false, transparent: true }))
-    sprite.scale.set(0.16, 0.16, 1)
-    sprite.visible = false
-    sprite.raycast = ignoreRaycast
-    return sprite
-  }, [textures.endpoint])
   useFrame(() => {
     const frame = worldDrawFrame(engine.getScene(), engine.getView().drawPlane)
     const stroke = strokeState()
@@ -263,30 +232,12 @@ function DrawPreview() {
     geometry.setDrawRange(0, points.length)
     geometry.computeBoundingSphere()
     previewLine.visible = points.length >= 2
-    const hover = stroke.hover
-    const kind = stroke.snap
-    snapMark.visible = Boolean(hover && kind && kind !== 'grid')
-    if (hover && frame) {
-      const placed = placeUv(hover, frame.world)
-      snapMark.position.set(placed.x, placed.y, placed.z)
-      const map = kind === 'midpoint' || kind === 'center' || kind === 'guide' || kind === 'intersection' || kind === 'axis' || kind === 'endpoint'
-        ? textures[kind]
-        : textures.endpoint
-      const material = snapMark.material as THREE.SpriteMaterial
-      if (material.map !== map) material.map = map
-    }
-    const acquired = acquiredRefs()
-    writeAcquired(acquiredGeometry, frame?.world ?? null, acquired)
-    writeGuides(guideGeometry, guideLine, frame?.world ?? null, acquired.map((point) => point.uv), Math.max(frame?.extent ?? 4, 6))
-    writeAxis(axisGeometry, axisLine, frame?.world ?? null, stroke.points[stroke.points.length - 1] ?? null, stroke.axis, Math.max(frame?.extent ?? 4, 6))
+    writeQuietGuides(guideGeometry, guideLine, frame?.world ?? null, stroke.showGuides ? stroke.guides : [])
   })
   return (
     <>
       <primitive object={guideLine} />
-      <primitive object={axisLine} />
       <primitive object={previewLine} />
-      <primitive object={acquiredDots} />
-      <primitive object={snapMark} />
     </>
   )
 }
@@ -391,7 +342,7 @@ function DrawController() {
       const reading = readPointer(event)
       if (!reading) return
       if (!engine.getView().drawPlane) return
-      if (tool === 'line' || tool === 'arc') {
+      if (tool === 'line' || tool === 'arc' || tool === 'circle') {
         const commit = strokeClick(reading.uv, tool, reading.closeable)
         if (commit) commitStroke(commit)
         return
@@ -405,7 +356,8 @@ function DrawController() {
         noteStrokeHover(null, null, false, null)
         return
       }
-      noteStrokeHover(reading.uv, reading.kind, reading.closeable, reading.axis)
+      const drawing = strokeState().points.length > 0
+      noteStrokeHover(reading.uv, reading.kind, reading.closeable, reading.axis, reading.guides, drawing && reading.guides.length > 0)
       strokePointerMove(reading.uv, engine.getView().drawTool)
     }
     const onUp = (event: PointerEvent) => {
@@ -507,125 +459,35 @@ function ensurePreview(geometry: THREE.BufferGeometry, count: number) {
   return attribute
 }
 
-function writeGuides(geometry: THREE.BufferGeometry, line: THREE.LineSegments, frame: { origin: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; u: { x: number; y: number; z: number }; v: { x: number; y: number; z: number } } | null, points: Uv[], span: number) {
-  const count = Math.max(points.length * 2, 1)
-  const attribute = ensurePreview(geometry, count * 2)
-  const array = attribute.array as Float32Array
-  if (!frame || points.length === 0) {
+function writeQuietGuides(
+  geometry: THREE.BufferGeometry,
+  line: THREE.LineSegments,
+  frame: { origin: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; u: { x: number; y: number; z: number }; v: { x: number; y: number; z: number } } | null,
+  guides: GuideSegment[],
+) {
+  const attribute = ensurePreview(geometry, Math.max(guides.length, 1) * 2)
+  if (!frame || guides.length === 0) {
     geometry.setDrawRange(0, 0)
     line.visible = false
     return
   }
-  points.forEach((point, index) => {
-    const verticalA = placeUv({ u: point.u, v: -span }, frame)
-    const verticalB = placeUv({ u: point.u, v: span }, frame)
-    const horizontalA = placeUv({ u: -span, v: point.v }, frame)
-    const horizontalB = placeUv({ u: span, v: point.v }, frame)
-    const offset = index * 12
-    array[offset] = verticalA.x
-    array[offset + 1] = verticalA.y
-    array[offset + 2] = verticalA.z
-    array[offset + 3] = verticalB.x
-    array[offset + 4] = verticalB.y
-    array[offset + 5] = verticalB.z
-    array[offset + 6] = horizontalA.x
-    array[offset + 7] = horizontalA.y
-    array[offset + 8] = horizontalA.z
-    array[offset + 9] = horizontalB.x
-    array[offset + 10] = horizontalB.y
-    array[offset + 11] = horizontalB.z
+  const array = attribute.array as Float32Array
+  guides.forEach((guide, index) => {
+    const from = placeUv(guide.from, frame)
+    const to = placeUv(guide.to, frame)
+    const offset = index * 6
+    array[offset] = from.x
+    array[offset + 1] = from.y
+    array[offset + 2] = from.z
+    array[offset + 3] = to.x
+    array[offset + 4] = to.y
+    array[offset + 5] = to.z
   })
   attribute.needsUpdate = true
-  geometry.setDrawRange(0, points.length * 4)
+  geometry.setDrawRange(0, guides.length * 2)
   geometry.computeBoundingSphere()
   line.visible = true
   line.computeLineDistances()
-}
-
-function writeAxis(
-  geometry: THREE.BufferGeometry,
-  line: THREE.Line,
-  frame: { origin: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; u: { x: number; y: number; z: number }; v: { x: number; y: number; z: number } } | null,
-  anchor: Uv | null,
-  axis: 'horizontal' | 'vertical' | null,
-  span: number,
-) {
-  const attribute = ensurePreview(geometry, 2)
-  if (!frame || !anchor || !axis) {
-    line.visible = false
-    geometry.setDrawRange(0, 0)
-    return
-  }
-  const a = axis === 'horizontal' ? placeUv({ u: -span, v: anchor.v }, frame) : placeUv({ u: anchor.u, v: -span }, frame)
-  const b = axis === 'horizontal' ? placeUv({ u: span, v: anchor.v }, frame) : placeUv({ u: anchor.u, v: span }, frame)
-  const array = attribute.array as Float32Array
-  array[0] = a.x
-  array[1] = a.y
-  array[2] = a.z
-  array[3] = b.x
-  array[4] = b.y
-  array[5] = b.z
-  attribute.needsUpdate = true
-  geometry.setDrawRange(0, 2)
-  geometry.computeBoundingSphere()
-  line.visible = true
-}
-
-function writeAcquired(geometry: THREE.BufferGeometry, frame: { origin: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; u: { x: number; y: number; z: number }; v: { x: number; y: number; z: number } } | null, points: DrawRef[]) {
-  const attribute = ensurePreview(geometry, Math.max(points.length, 1))
-  const array = attribute.array as Float32Array
-  if (!frame) {
-    geometry.setDrawRange(0, 0)
-    return
-  }
-  points.forEach((point, index) => {
-    const placed = placeUv(point.uv, frame)
-    array[index * 3] = placed.x
-    array[index * 3 + 1] = placed.y
-    array[index * 3 + 2] = placed.z
-  })
-  attribute.needsUpdate = true
-  geometry.setDrawRange(0, points.length)
-  geometry.computeBoundingSphere()
-}
-
-function markerTexture(kind: 'endpoint' | 'midpoint' | 'center' | 'guide' | 'intersection' | 'axis', color: string) {
-  const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 64
-  const context = canvas.getContext('2d')
-  if (!context) return new THREE.CanvasTexture(canvas)
-  context.clearRect(0, 0, 64, 64)
-  context.strokeStyle = color
-  context.fillStyle = color
-  context.lineWidth = 4
-  if (kind === 'endpoint') context.fillRect(18, 18, 28, 28)
-  else if (kind === 'midpoint') {
-    context.beginPath()
-    context.moveTo(32, 8)
-    context.lineTo(54, 32)
-    context.lineTo(32, 56)
-    context.lineTo(10, 32)
-    context.closePath()
-    context.fill()
-  } else if (kind === 'center') {
-    context.beginPath()
-    context.arc(32, 32, 18, 0, Math.PI * 2)
-    context.stroke()
-    context.beginPath()
-    context.arc(32, 32, 3.5, 0, Math.PI * 2)
-    context.fill()
-  } else {
-    context.beginPath()
-    context.moveTo(16, 16)
-    context.lineTo(48, 48)
-    context.moveTo(48, 16)
-    context.lineTo(16, 48)
-    context.stroke()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.needsUpdate = true
-  return texture
 }
 
 export function commitActiveDrawStroke() {

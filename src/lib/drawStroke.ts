@@ -1,3 +1,4 @@
+import type { GuideSegment } from '../core/drawSnap.ts'
 import type { Uv } from '../core/drawPlane.ts'
 import type { DrawTool } from '../core/types.ts'
 import { simplifyPolyline } from '../core/drawShapes.ts'
@@ -19,9 +20,21 @@ type Stroke = {
   axis: 'horizontal' | 'vertical' | null
   dragging: boolean
   closeable: boolean
+  guides: GuideSegment[]
+  showGuides: boolean
 }
 
-const empty = (tool: DrawTool): Stroke => ({ tool, points: [], hover: null, snap: null, axis: null, dragging: false, closeable: false })
+const empty = (tool: DrawTool): Stroke => ({
+  tool,
+  points: [],
+  hover: null,
+  snap: null,
+  axis: null,
+  dragging: false,
+  closeable: false,
+  guides: [],
+  showGuides: false,
+})
 
 let stroke: Stroke = empty('line')
 
@@ -33,15 +46,22 @@ export function resetStroke(tool: DrawTool = stroke.tool) {
   stroke = empty(tool)
 }
 
-export function noteStrokeHover(hover: Uv | null, snap: SnapKind, closeable: boolean, axis: 'horizontal' | 'vertical' | null = null) {
-  stroke = { ...stroke, hover, snap, closeable, axis }
+export function noteStrokeHover(
+  hover: Uv | null,
+  snap: SnapKind,
+  closeable: boolean,
+  axis: 'horizontal' | 'vertical' | null = null,
+  guides: GuideSegment[] = [],
+  showGuides = false,
+) {
+  stroke = { ...stroke, hover, snap, closeable, axis, guides, showGuides }
 }
 
 export function strokePointerDown(uv: Uv, tool: DrawTool): StrokeCommit | null {
   if (stroke.tool !== tool || (tool !== 'line' && tool !== 'arc' && stroke.points.length === 0)) stroke = empty(tool)
   stroke = { ...stroke, tool, dragging: true, hover: uv }
   if (tool === 'freehand') stroke = { ...stroke, points: [uv] }
-  if (tool === 'rectangle' || tool === 'circle' || tool === 'polygon') stroke = { ...stroke, points: [uv] }
+  if (tool === 'rectangle' || tool === 'polygon') stroke = { ...stroke, points: [uv], showGuides: false, guides: [] }
   return null
 }
 
@@ -62,7 +82,7 @@ export function strokePointerUp(uv: Uv, tool: DrawTool): StrokeCommit | null {
     stroke = empty(tool)
     return points.length >= 2 ? { tool, points, closed: false } : null
   }
-  if ((tool === 'rectangle' || tool === 'circle' || tool === 'polygon') && stroke.dragging && stroke.points[0]) {
+  if ((tool === 'rectangle' || tool === 'polygon') && stroke.dragging && stroke.points[0]) {
     const start = stroke.points[0]
     const radius = Math.hypot(uv.u - start.u, uv.v - start.v)
     stroke = empty(tool)
@@ -75,14 +95,15 @@ export function strokePointerUp(uv: Uv, tool: DrawTool): StrokeCommit | null {
 
 /** Click-style tools. Returns a commit when the gesture is complete. */
 export function strokeClick(uv: Uv, tool: DrawTool, closeable: boolean): StrokeCommit | null {
-  if (tool === 'freehand' || tool === 'rectangle' || tool === 'circle' || tool === 'polygon') return null
+  if (tool === 'circle') return circleClick(uv)
+  if (tool === 'freehand' || tool === 'rectangle' || tool === 'polygon') return null
   if (stroke.tool !== tool) stroke = empty(tool)
   if (tool === 'line' && closeable && stroke.points.length >= 3) {
     const points = stroke.points.map((point) => ({ ...point }))
     stroke = empty(tool)
     return { tool, points, closed: true }
   }
-  stroke = { ...stroke, tool, points: [...stroke.points, uv], hover: uv, closeable: false }
+  stroke = { ...stroke, tool, points: [...stroke.points, uv], hover: uv, closeable: false, showGuides: false, guides: [] }
   if (tool === 'arc' && stroke.points.length >= 3) {
     const points = stroke.points.slice(0, 3)
     stroke = empty(tool)
@@ -113,11 +134,24 @@ export function cancelStroke() {
  * Orbit leaves Draw mode. A stroke that already has a real shape is committed.
  * A click with no second point, or an unfinished arc, is cancelled.
  */
+function circleClick(uv: Uv): StrokeCommit | null {
+  if (stroke.tool !== 'circle') stroke = empty('circle')
+  if (stroke.points.length === 0) {
+    stroke = { ...empty('circle'), points: [{ ...uv }], hover: { ...uv } }
+    return null
+  }
+  const start = stroke.points[0]
+  const radius = Math.hypot(uv.u - start.u, uv.v - start.v)
+  stroke = empty('circle')
+  if (radius < 0.02) return null
+  return { tool: 'circle', points: [start, { ...uv }], closed: true, radius }
+}
+
 export function settleStrokeForInterrupt(): StrokeCommit | null {
   const tool = stroke.tool
   const hover = stroke.hover
   if (tool === 'line') return finishStroke()
-  if ((tool === 'rectangle' || tool === 'circle' || tool === 'polygon') && stroke.dragging && stroke.points[0] && hover) {
+  if ((tool === 'rectangle' || tool === 'polygon') && stroke.dragging && stroke.points[0] && hover) {
     return strokePointerUp(hover, tool)
   }
   if (tool === 'freehand' && stroke.dragging && stroke.points.length >= 2) {

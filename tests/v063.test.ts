@@ -53,7 +53,7 @@ describe('gizmo handles', () => {
     expect(transformModeForKey('r')).toBe('rotate')
     expect(transformModeForKey('s')).toBe('scale')
     const engine = new CommandEngine()
-    expect(engine.getProtocol().version).toBe('0.7.7')
+    expect(engine.getProtocol().version).toBe('0.7.8')
     expect(engine.getToolsSchema().some((tool) => tool.name === 'set_transform_mode')).toBe(true)
     engine.execute('set_transform_mode', { mode: 'scale' })
     expect(engine.getView().transformMode).toBe('scale')

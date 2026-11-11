@@ -26,7 +26,9 @@ export type AcquireState = {
   hoverSince: number
 }
 
-const STRAIGHT_TOOLS: DrawTool[] = ['line', 'rectangle', 'polygon']
+const STRAIGHT_TOOLS: DrawTool[] = ['line', 'rectangle', 'polygon', 'circle', 'arc']
+
+export type GuideSegment = { from: Uv; to: Uv }
 
 export function emptyAcquire(): AcquireState {
   return { points: [], hoverId: null, hoverSince: 0 }
@@ -96,19 +98,20 @@ export function resolveDrawSnap(input: {
   acquired: Uv[]
   gridStep: number | null
   closeTo: Uv | null
-}): { uv: Uv; kind: DrawSnapKind; closeable: boolean; axis: 'horizontal' | 'vertical' | null } {
+}): { uv: Uv; kind: DrawSnapKind; closeable: boolean; axis: 'horizontal' | 'vertical' | null; guides: GuideSegment[] } {
   const cursor = { ...input.cursor }
-  if (input.alt) return { uv: cursor, kind: null, closeable: false, axis: null }
+  if (input.alt) return { uv: cursor, kind: null, closeable: false, axis: null, guides: [] }
   if (input.closeTo && Math.hypot(input.closeTo.u - cursor.u, input.closeTo.v - cursor.v) <= input.radius) {
-    return { uv: { ...input.closeTo }, kind: 'endpoint', closeable: true, axis: null }
+    return { uv: { ...input.closeTo }, kind: 'endpoint', closeable: true, axis: null, guides: [] }
   }
   const direct = snapReferencePoint(cursor, input.refs, input.radius)
-  if (direct) return { uv: { ...direct.uv }, kind: direct.kind, closeable: false, axis: null }
-  const guide = snapTrackingGuides(cursor, input.acquired, input.radius)
-  if (guide) return { uv: guide.uv, kind: guide.kind, closeable: false, axis: null }
-  if (input.anchor && STRAIGHT_TOOLS.includes(input.tool)) {
-    const axis = snapStraightSegment(input.anchor, cursor)
-    if (axis) return { uv: axis.uv, kind: 'axis', closeable: false, axis: axis.axis }
+  if (direct) return { uv: { ...direct.uv }, kind: direct.kind, closeable: false, axis: null, guides: [] }
+  if (input.anchor) {
+    const aligned = alignToReferences(cursor, input.radius, input.anchor, input.tool, referencePoints(input.refs, input.acquired))
+    if (aligned) return aligned
+  } else {
+    const guide = snapTrackingGuides(cursor, input.acquired, input.radius)
+    if (guide) return { uv: guide.uv, kind: guide.kind, closeable: false, axis: null, guides: [] }
   }
   if (input.gridStep && input.gridStep > 0) {
     const step = input.gridStep
@@ -117,9 +120,72 @@ export function resolveDrawSnap(input: {
       kind: 'grid',
       closeable: false,
       axis: null,
+      guides: [],
     }
   }
-  return { uv: cursor, kind: null, closeable: false, axis: null }
+  return { uv: cursor, kind: null, closeable: false, axis: null, guides: [] }
+}
+
+type AxisLock = { value: number; from: Uv; distance: number }
+
+/** One dotted segment per active alignment. A horizontal guide can meet a vertical one. */
+function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawTool, points: Uv[]) {
+  let lockU: AxisLock | null = null
+  let lockV: AxisLock | null = null
+  for (const point of points) {
+    const du = Math.abs(cursor.u - point.u)
+    const dv = Math.abs(cursor.v - point.v)
+    if (du <= radius) lockU = nearerLock(lockU, { value: point.u, from: point, distance: du })
+    if (dv <= radius) lockV = nearerLock(lockV, { value: point.v, from: point, distance: dv })
+  }
+  if (STRAIGHT_TOOLS.includes(tool)) {
+    const axis = snapStraightSegment(anchor, cursor)
+    if (axis?.axis === 'vertical') lockU = nearerLock(lockU, { value: anchor.u, from: anchor, distance: 0 })
+    if (axis?.axis === 'horizontal') lockV = nearerLock(lockV, { value: anchor.v, from: anchor, distance: 0 })
+  }
+  if (lockV && !lockU) {
+    const guided = { u: cursor.u, v: lockV.value }
+    if (STRAIGHT_TOOLS.includes(tool)) {
+      const axis = snapStraightSegment(anchor, guided)
+      if (axis?.axis === 'vertical') lockU = nearerLock(lockU, { value: anchor.u, from: anchor, distance: 0 })
+    }
+    for (const point of points) {
+      const distance = Math.abs(guided.u - point.u)
+      if (distance <= radius) lockU = nearerLock(lockU, { value: point.u, from: point, distance })
+    }
+  }
+  if (lockU && !lockV) {
+    const guided = { u: lockU.value, v: cursor.v }
+    if (STRAIGHT_TOOLS.includes(tool)) {
+      const axis = snapStraightSegment(anchor, guided)
+      if (axis?.axis === 'horizontal') lockV = nearerLock(lockV, { value: anchor.v, from: anchor, distance: 0 })
+    }
+    for (const point of points) {
+      const distance = Math.abs(guided.v - point.v)
+      if (distance <= radius) lockV = nearerLock(lockV, { value: point.v, from: point, distance })
+    }
+  }
+  if (!lockU && !lockV) return null
+  const uv = { u: lockU ? lockU.value : cursor.u, v: lockV ? lockV.value : cursor.v }
+  const guides = [lockU, lockV]
+    .filter((lock): lock is AxisLock => lock != null)
+    .filter((lock) => Math.hypot(lock.from.u - uv.u, lock.from.v - uv.v) > 1e-4)
+    .map((lock) => ({ from: { ...lock.from }, to: { ...uv } }))
+  const axis: 'horizontal' | 'vertical' | null = lockU && lockV ? null : lockU ? 'vertical' : 'horizontal'
+  const fromAnchor = (lockU != null && lockU.from === anchor) || (lockV != null && lockV.from === anchor)
+  const kind: DrawSnapKind = lockU && lockV ? 'intersection' : axis && fromAnchor ? 'axis' : 'guide'
+  return { uv, kind, closeable: false, axis, guides }
+}
+
+function nearerLock(current: AxisLock | null, next: AxisLock) {
+  if (!current || next.distance < current.distance) return next
+  return current
+}
+
+function referencePoints(refs: DrawRef[], acquired: Uv[]) {
+  const points = refs.map((ref) => ref.uv)
+  for (const point of acquired) points.push(point)
+  return points
 }
 
 /** Endpoints, midpoints, and circle or arc centers that lie on the drawing plane, plus the stroke. */

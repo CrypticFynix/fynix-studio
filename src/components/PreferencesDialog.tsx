@@ -22,7 +22,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <DialogTitle>About Fynix Studio</DialogTitle>
         </DialogHeader>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Fynix Studio 0.7.7 is a desktop 3D studio where a person and an AI agent edit the same scene through one command bus. Length is meters, Y is up, and +Z faces the default camera.
+          Fynix Studio 0.7.8 is a desktop 3D studio where a person and an AI agent edit the same scene through one command bus. Length is meters, Y is up, and +Z faces the default camera.
         </p>
       </DialogContent>
     </Dialog>
