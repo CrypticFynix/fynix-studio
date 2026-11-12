@@ -468,7 +468,6 @@ export function pickSubElement(options: {
       }
     }
   }
-  const edgePool = facing.edges.length > 0 ? [...facing.edges, ...visibleWires] : edges
   const nearestVertex = (slop: number) => closestScreen(vertexPool.map((index) => vertices[index]).filter(Boolean), options.pointer, slop)
   const edgeDistance = (index: number) => {
     const edge = edges[index]
@@ -479,9 +478,9 @@ export function pickSubElement(options: {
   }
   const nearestEdge = (slop: number) => {
     let best: { index: number; distance: number; point: Vec3 } | null = null
-    for (const edge of edgePool) {
+    for (const edge of edges) {
       const distance = edgeDistance(edge.index)
-      if (distance > slop) continue
+      if (distance > slop || edgeOccluded(options, edge, faceHit)) continue
       if (!best || distance < best.distance) {
         best = { index: edge.index, distance, point: average([options.mesh.positions[edge.a], options.mesh.positions[edge.b]]) }
       }
@@ -514,6 +513,37 @@ export function pickSubElement(options: {
     if (options.mode === 'edge') return null
   }
   return faceHit ? { kind: 'face', index: faceHit.faceIndex, point: faceHit.point } : null
+}
+
+/** An edge is hidden only by closer geometry that does not own it, so the back of its own face still hits. */
+function edgeOccluded(
+  options: { mesh: EditableMesh; localToWorld: (point: Vec3) => Vec3; rayOrigin: Vec3; rayDirection: Vec3 },
+  edge: MeshEdge,
+  faceHit: { faceIndex: number; t: number } | null,
+) {
+  const a0 = options.mesh.positions[edge.a]
+  const b0 = options.mesh.positions[edge.b]
+  if (!a0 || !b0) return true
+  const closest = closestOnSegmentToRay(options.localToWorld(a0), options.localToWorld(b0), options.rayOrigin, options.rayDirection)
+  if (closest.rayT < 1e-3) return true
+  if (!faceHit || edge.faceIndices.includes(faceHit.faceIndex)) return false
+  return faceHit.t < closest.rayT - 1e-3
+}
+
+function closestOnSegmentToRay(a: Vec3, b: Vec3, origin: Vec3, direction: Vec3) {
+  const ab = sub(b, a)
+  const dir2 = dot(direction, direction) || 1
+  const ab2 = dot(ab, ab)
+  const abDir = dot(ab, direction)
+  const fromOrigin = sub(a, origin)
+  const oaAb = dot(fromOrigin, ab)
+  const oaDir = dot(fromOrigin, direction)
+  const det = abDir * abDir - ab2 * dir2
+  let along = 0
+  if (ab2 > 1e-12 && Math.abs(det) > 1e-10) along = (abDir * oaDir - dir2 * oaAb) / det
+  along = Math.max(0, Math.min(1, along))
+  const point = { x: a.x + ab.x * along, y: a.y + ab.y * along, z: a.z + ab.z * along }
+  return { point, rayT: dot(sub(point, origin), direction) / dir2 }
 }
 
 function holdIndex(

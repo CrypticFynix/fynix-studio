@@ -106,17 +106,20 @@ export function resolveDrawSnap(input: {
   }
   const direct = snapReferencePoint(cursor, input.refs, input.radius)
   if (direct) return { uv: { ...direct.uv }, kind: direct.kind, closeable: false, axis: null, guides: [] }
+  const grid = input.gridStep && input.gridStep > 0 ? input.gridStep : null
   if (input.anchor) {
-    const aligned = alignToReferences(cursor, input.radius, input.anchor, input.tool, referencePoints(input.refs, input.acquired))
+    const aligned = alignToReferences(cursor, input.radius, input.anchor, input.tool, referencePoints(input.refs, input.acquired), grid)
     if (aligned) return aligned
   } else {
     const guide = snapTrackingGuides(cursor, input.acquired, input.radius)
-    if (guide) return { uv: guide.uv, kind: guide.kind, closeable: false, axis: null, guides: [] }
+    if (guide) {
+      const uv = guide.kind === 'intersection' ? guide.uv : snapFreeAxes(cursor, guide.uv, grid)
+      return { uv, kind: guide.kind, closeable: false, axis: null, guides: [] }
+    }
   }
-  if (input.gridStep && input.gridStep > 0) {
-    const step = input.gridStep
+  if (grid) {
     return {
-      uv: { u: Math.round(cursor.u / step) * step, v: Math.round(cursor.v / step) * step },
+      uv: { u: snapToStep(cursor.u, grid), v: snapToStep(cursor.v, grid) },
       kind: 'grid',
       closeable: false,
       axis: null,
@@ -126,10 +129,25 @@ export function resolveDrawSnap(input: {
   return { uv: cursor, kind: null, closeable: false, axis: null, guides: [] }
 }
 
+function snapToStep(value: number, step: number) {
+  return Math.round(value / step) * step
+}
+
+/** Keep an axis or element lock, and snap whichever coordinate is still free onto the grid. */
+function snapFreeAxes(cursor: Uv, locked: Uv, grid: number | null): Uv {
+  const lockU = Math.abs(locked.u - cursor.u) > 1e-6
+  const lockV = Math.abs(locked.v - cursor.v) > 1e-6
+  if (!grid) return { ...locked }
+  return {
+    u: lockU ? locked.u : snapToStep(cursor.u, grid),
+    v: lockV ? locked.v : snapToStep(cursor.v, grid),
+  }
+}
+
 type AxisLock = { value: number; from: Uv; distance: number }
 
 /** One dotted segment per active alignment. A horizontal guide can meet a vertical one. */
-function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawTool, points: Uv[]) {
+function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawTool, points: Uv[], grid: number | null) {
   let lockU: AxisLock | null = null
   let lockV: AxisLock | null = null
   for (const point of points) {
@@ -166,7 +184,10 @@ function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawToo
     }
   }
   if (!lockU && !lockV) return null
-  const uv = { u: lockU ? lockU.value : cursor.u, v: lockV ? lockV.value : cursor.v }
+  const uv = {
+    u: lockU ? lockU.value : grid ? snapToStep(cursor.u, grid) : cursor.u,
+    v: lockV ? lockV.value : grid ? snapToStep(cursor.v, grid) : cursor.v,
+  }
   const guides = [lockU, lockV]
     .filter((lock): lock is AxisLock => lock != null)
     .filter((lock) => Math.hypot(lock.from.u - uv.u, lock.from.v - uv.v) > 1e-4)

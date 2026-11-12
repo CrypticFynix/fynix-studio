@@ -197,6 +197,24 @@ function DrawPreview() {
     line.renderOrder = 30
     return line
   }, [geometry])
+  const snapPoint = useMemo(() => {
+    const pointGeometry = new THREE.BufferGeometry()
+    pointGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3))
+    const material = new THREE.PointsMaterial({
+      color: '#ffe14a',
+      size: 8,
+      sizeAttenuation: false,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    })
+    const point = new THREE.Points(pointGeometry, material)
+    point.raycast = ignoreRaycast
+    point.frustumCulled = false
+    point.visible = false
+    point.renderOrder = 31
+    return point
+  }, [])
   const guideLine = useMemo(() => {
     const material = new THREE.LineDashedMaterial({
       color: '#b7c3d4',
@@ -233,12 +251,21 @@ function DrawPreview() {
     geometry.setDrawRange(0, points.length)
     geometry.computeBoundingSphere()
     previewLine.visible = points.length >= 2
+    const showSnapPoint = points.length === 1 && stroke.snap != null && frame != null
+    snapPoint.visible = showSnapPoint
+    if (showSnapPoint && frame) {
+      const placed = placeUv(points[0], frame.world)
+      const position = snapPoint.geometry.getAttribute('position') as THREE.BufferAttribute
+      position.setXYZ(0, placed.x, placed.y, placed.z)
+      position.needsUpdate = true
+    }
     writeQuietGuides(guideGeometry, guideLine, frame?.world ?? null, stroke.showGuides ? stroke.guides : [])
   })
   return (
     <>
       <primitive object={guideLine} />
       <primitive object={previewLine} />
+      <primitive object={snapPoint} />
     </>
   )
 }

@@ -12,9 +12,161 @@ export function meshIsEmpty(mesh: EditableMesh) {
  */
 export function deleteSubElements(mesh: EditableMesh, kind: SubElementKind, indices: number[]): EditableMesh {
   const unique = [...new Set(indices)]
-  if (kind === 'face') return compact(withoutFaces(mesh, unique))
-  if (kind === 'vertex') return compact(withoutVertices(mesh, unique))
-  return compact(withoutEdges(mesh, unique))
+  const edited = kind === 'face' ? withoutFaces(mesh, unique) : kind === 'vertex' ? withoutVertices(mesh, unique) : withoutEdges(mesh, unique)
+  return compact(planarizeMesh(edited))
+}
+
+/** Split any face that folds, inserting a real edge along each crease. Flat faces stay whole. */
+export function planarizeMesh(mesh: EditableMesh): EditableMesh {
+  const faces: number[][] = []
+  const holes: Array<number[][] | undefined> = []
+  mesh.faces.forEach((face, index) => {
+    const pieces = splitNonPlanar(mesh.positions, face)
+    const faceHoles = (mesh.holes?.[index] ?? []).map((loop) => [...loop])
+    for (const piece of pieces) {
+      faces.push(piece)
+      const owned = faceHoles.filter((hole) => loopContains(mesh.positions, piece, hole))
+      holes.push(owned.length ? owned : undefined)
+    }
+  })
+  return { positions: mesh.positions, faces, holes, wires: mesh.wires, edited: true }
+}
+
+const CREASE_RADIANS = (0.5 * Math.PI) / 180
+
+export function facePlanarity(positions: Vec3[], loop: number[]) {
+  if (loop.length < 4) return 0
+  const normal = loopNormal(positions, loop)
+  const length = Math.hypot(normal.x, normal.y, normal.z)
+  if (length < 1e-12) return 0
+  const unit = { x: normal.x / length, y: normal.y / length, z: normal.z / length }
+  const origin = positions[loop[0]]
+  const offset = unit.x * origin.x + unit.y * origin.y + unit.z * origin.z
+  let max = 0
+  for (const index of loop) {
+    const point = positions[index]
+    if (!point) continue
+    max = Math.max(max, Math.abs(unit.x * point.x + unit.y * point.y + unit.z * point.z - offset))
+  }
+  return max
+}
+
+function planarityLimit(positions: Vec3[], loop: number[]) {
+  let min = { x: Infinity, y: Infinity, z: Infinity }
+  let max = { x: -Infinity, y: -Infinity, z: -Infinity }
+  for (const index of loop) {
+    const point = positions[index]
+    if (!point) continue
+    min = { x: Math.min(min.x, point.x), y: Math.min(min.y, point.y), z: Math.min(min.z, point.z) }
+    max = { x: Math.max(max.x, point.x), y: Math.max(max.y, point.y), z: Math.max(max.z, point.z) }
+  }
+  const diagonal = Math.hypot(max.x - min.x, max.y - min.y, max.z - min.z)
+  return Math.max(1e-5, diagonal * 1e-4)
+}
+
+function isPlanarLoop(positions: Vec3[], loop: number[]) {
+  return facePlanarity(positions, loop) <= planarityLimit(positions, loop)
+}
+
+function splitNonPlanar(positions: Vec3[], loop: number[]): number[][] {
+  const cleaned = cleanLoop(loop)
+  if (cleaned.length < 4 || isPlanarLoop(positions, cleaned)) return [cleaned]
+  const crease = findCrease(positions, cleaned)
+  if (!crease) return [cleaned]
+  const chainA = cleaned.slice(crease.i, crease.j + 1)
+  const chainB = [...cleaned.slice(crease.j), ...cleaned.slice(0, crease.i + 1)]
+  return [...splitNonPlanar(positions, chainA), ...splitNonPlanar(positions, chainB)]
+}
+
+function findCrease(positions: Vec3[], loop: number[]) {
+  const count = loop.length
+  const whole = facePlanarity(positions, loop)
+  let best: { i: number; j: number; angle: number; error: number } | null = null
+  for (let i = 0; i < count; i += 1) {
+    for (let j = i + 2; j < count; j += 1) {
+      if (i === 0 && j === count - 1) continue
+      const chainA = loop.slice(i, j + 1)
+      const chainB = [...loop.slice(j), ...loop.slice(0, i + 1)]
+      if (chainA.length < 3 || chainB.length < 3) continue
+      const error = Math.max(facePlanarity(positions, chainA), facePlanarity(positions, chainB))
+      if (error >= whole - 1e-8) continue
+      const planar = isPlanarLoop(positions, chainA) && isPlanarLoop(positions, chainB)
+      const angle = planar ? normalAngle(positions, chainA, chainB) : 0
+      if (planar && angle < CREASE_RADIANS) continue
+      const score = planar ? angle + 10 : -error
+      if (!best || score > best.angle) best = { i, j, angle: score, error }
+    }
+  }
+  return best
+}
+
+function normalAngle(positions: Vec3[], chainA: number[], chainB: number[]) {
+  const a = unitNormal(positions, chainA)
+  const b = unitNormal(positions, chainB)
+  if (!a || !b) return 0
+  const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z))
+  return Math.acos(dot)
+}
+
+function unitNormal(positions: Vec3[], loop: number[]) {
+  const normal = loopNormal(positions, loop)
+  const length = Math.hypot(normal.x, normal.y, normal.z)
+  if (length < 1e-12) return null
+  return { x: normal.x / length, y: normal.y / length, z: normal.z / length }
+}
+
+function loopNormal(positions: Vec3[], loop: number[]) {
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let index = 0; index < loop.length; index += 1) {
+    const current = positions[loop[index]]
+    const next = positions[loop[(index + 1) % loop.length]]
+    if (!current || !next) continue
+    x += (current.y - next.y) * (current.z + next.z)
+    y += (current.z - next.z) * (current.x + next.x)
+    z += (current.x - next.x) * (current.y + next.y)
+  }
+  return { x, y, z }
+}
+
+function loopContains(positions: Vec3[], outer: number[], hole: number[]) {
+  if (hole.length === 0 || !isPlanarLoop(positions, outer)) return false
+  const normal = unitNormal(positions, outer)
+  const origin = positions[outer[0]]
+  if (!normal || !origin) return false
+  const tangent = Math.abs(normal.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 }
+  const u = cross(normal, tangent)
+  const uLength = Math.hypot(u.x, u.y, u.z) || 1
+  const uu = { x: u.x / uLength, y: u.y / uLength, z: u.z / uLength }
+  const v = cross(normal, uu)
+  const project = (index: number) => {
+    const point = positions[index]
+    const dx = point.x - origin.x
+    const dy = point.y - origin.y
+    const dz = point.z - origin.z
+    return { u: dx * uu.x + dy * uu.y + dz * uu.z, v: dx * v.x + dy * v.y + dz * v.z }
+  }
+  const polygon = outer.map(project)
+  const sample = hole.map(project).reduce((sum, point) => ({ u: sum.u + point.u, v: sum.v + point.v }), { u: 0, v: 0 })
+  sample.u /= hole.length
+  sample.v /= hole.length
+  return pointInLoop(sample, polygon)
+}
+
+function pointInLoop(point: { u: number; v: number }, polygon: Array<{ u: number; v: number }>) {
+  let inside = false
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index, index += 1) {
+    const a = polygon[previous]
+    const b = polygon[index]
+    const crosses = a.v > point.v !== b.v > point.v
+    if (crosses && point.u < ((b.u - a.u) * (point.v - a.v)) / (b.v - a.v + 0) + a.u) inside = !inside
+  }
+  return inside
+}
+
+function cross(a: Vec3, b: Vec3): Vec3 {
+  return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
 }
 
 function withoutFaces(mesh: EditableMesh, faceIndices: number[]): EditableMesh {
