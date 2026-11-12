@@ -2,10 +2,11 @@ import * as THREE from 'three'
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { DRAW_COMMANDS } from './drawCommands.ts'
 import { enterDrawMode } from './drawSession.ts'
-import { replaceSubSelection, toggleSubSelection } from './selection.ts'
+import { listedSubSelections, replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
-import { buildEditableMesh, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSubElement } from './mesh.ts'
+import { buildEditableMesh, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
+import { deleteSubElements, meshIsEmpty } from './meshEdit.ts'
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
@@ -27,8 +28,8 @@ import {
 import { mergeScene, sceneFromUnknown, sceneToJson, toSceneFile } from './sceneFile.ts'
 import { summarize } from './summary.ts'
 import {
-  centerOnFocus,
   placeOnGround,
+  seatOnGround,
   rotateWorld,
   setLocalFromWorldMatrix,
   setWorldPosition,
@@ -149,7 +150,7 @@ function createPrimitive(state: AppState, args: Record<string, unknown>): Handle
   if (transformInput.position) {
     position = mergeVec({ x: 0, y: 0, z: 0 }, readPartialVec(transformInput.position, 'position'))
   } else {
-    position = centerOnFocus(geometry, rotation, scale, getCameraFocus())
+    position = seatOnGround(geometry, rotation, scale, getCameraFocus())
   }
   const object: SceneObject = {
     id,
@@ -213,6 +214,8 @@ function duplicateObject(state: AppState, args: Record<string, unknown>): Handle
 }
 
 function deleteObject(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const components = componentDeleteRequest(state, args)
+  if (components) return deleteComponents(state, components)
   const ids = targetIds(state.scene, args)
   const roots = topmost(state.scene, ids)
   const all = subtreeIds(state.scene, roots)
@@ -600,6 +603,53 @@ function selectSubElement(state: AppState, args: Record<string, unknown>): Handl
   return { label: `Select ${obj.name} ${subLabel(kind, index)}`, data: { id: obj.id, kind, index, count: state.scene.subSelections.length } }
 }
 
+function componentDeleteRequest(state: AppState, args: Record<string, unknown>): { id: string; kind: 'vertex' | 'edge' | 'face'; indices: number[] } | null {
+  const kind = args.kind
+  if (kind === 'vertex' || kind === 'edge' || kind === 'face') {
+    const indices = Array.isArray(args.indices)
+      ? args.indices.map((value, index) => readNumber(value, `indices[${index}]`))
+      : [readNumber(args.index ?? args.faceIndex, 'index')]
+    const id = typeof args.id === 'string'
+      ? args.id
+      : state.view.editTargetId ?? state.scene.selection[state.scene.selection.length - 1]
+    if (!id) fail('Select a mesh before deleting part of it.')
+    return { id, kind, indices }
+  }
+  if (typeof args.id === 'string' || Array.isArray(args.ids)) return null
+  if (state.view.editorMode !== 'edit') return null
+  const items = listedSubSelections(state.scene)
+  if (items.length === 0) fail('Select a vertex, edge, or face to delete.')
+  const first = items[0]
+  if (items.some((item) => item.objectId !== first.objectId || item.kind !== first.kind)) {
+    fail('Select components of one kind to delete them together.')
+  }
+  return { id: first.objectId, kind: first.kind, indices: items.map((item) => item.index) }
+}
+
+function deleteComponents(state: AppState, request: { id: string; kind: 'vertex' | 'edge' | 'face'; indices: number[] }): HandlerResult {
+  const obj = lookupMesh(state, request.id, true)
+  const mesh = obj.mesh!
+  const count = request.kind === 'vertex' ? mesh.positions.length : request.kind === 'edge' ? meshEdges(mesh).length : mesh.faces.length
+  const indices = [...new Set(request.indices)]
+  if (indices.length === 0) fail('Nothing to delete.')
+  for (const index of indices) {
+    if (!Number.isInteger(index) || index < 0 || index >= count) fail(`${request.kind} #${index} is outside 0..${Math.max(count - 1, 0)}.`)
+  }
+  const next = deleteSubElements(mesh, request.kind, indices)
+  if (meshIsEmpty(next)) {
+    delete state.scene.objects[obj.id]
+    state.scene.selection = state.scene.selection.filter((id) => state.scene.objects[id])
+    replaceSubSelection(state.scene, null)
+    releaseEditIfTargetGone(state)
+    return { data: { id: obj.id, kind: request.kind, indices, removedObject: true }, label: `Delete ${obj.name}` }
+  }
+  obj.mesh = next
+  state.scene.selection = [obj.id]
+  replaceSubSelection(state.scene, null)
+  const noun = indices.length === 1 ? request.kind : `${request.kind}s`
+  return { data: { id: obj.id, kind: request.kind, indices }, label: `Delete ${indices.length} ${noun}` }
+}
+
 function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' | 'face', index: number, change: { translate?: { x: number; y: number; z: number }; rotate?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) {
   const obj = lookupMesh(state, id, true)
   if (elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
@@ -609,19 +659,36 @@ function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' 
   return obj
 }
 
-function transformSubElementCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
-  const kind = args.kind
-  if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail('kind must be vertex, edge, or face.')
-  const index = readNumber(args.index ?? args.faceIndex, 'index')
+function transformChange(args: Record<string, unknown>) {
   const translate = args.translate ? readPartialVec(args.translate, 'translate') : undefined
   const rotate = args.rotate ? readPartialVec(args.rotate, 'rotate') : undefined
   const scale = args.scale ? readPartialVec(args.scale, 'scale') : undefined
   if (!translate && !rotate && !scale) fail('Provide translate, rotate (degrees), or scale.')
-  const obj = applySubTransform(state, readString(args.id, 'id'), kind, index, {
+  return {
     translate: translate ? { x: translate.x ?? 0, y: translate.y ?? 0, z: translate.z ?? 0 } : undefined,
     rotate: rotate ? { x: rotate.x ?? 0, y: rotate.y ?? 0, z: rotate.z ?? 0 } : undefined,
     scale: scale ? { x: scale.x ?? 1, y: scale.y ?? 1, z: scale.z ?? 1 } : undefined,
-  })
+  }
+}
+
+function transformSubElementCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const kind = args.kind
+  if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail('kind must be vertex, edge, or face.')
+  const change = transformChange(args)
+  const indices = Array.isArray(args.indices) ? args.indices.map((value, index) => readNumber(value, `indices[${index}]`)) : null
+  if (indices && indices.length > 1) {
+    const obj = lookupMesh(state, readString(args.id, 'id'), true)
+    for (const index of indices) {
+      if (!Number.isInteger(index) || elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
+    }
+    obj.mesh = transformSelection(obj.mesh!, indices.map((index) => ({ kind, index })), change)
+    state.scene.selection = [obj.id]
+    state.scene.subSelections = indices.map((index) => ({ objectId: obj.id, kind, index }))
+    state.scene.subSelection = state.scene.subSelections[state.scene.subSelections.length - 1] ?? null
+    return { label: `Transform ${indices.length} ${kind}s`, data: { id: obj.id, kind, indices } }
+  }
+  const index = indices?.length === 1 ? indices[0] : readNumber(args.index ?? args.faceIndex, 'index')
+  const obj = applySubTransform(state, readString(args.id, 'id'), kind, index, change)
   return { label: `Transform ${subLabel(kind, index)}`, data: { id: obj.id, kind, index } }
 }
 
@@ -752,7 +819,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'create_primitive',
     undoable: true,
-    description: 'Create a parametric mesh: box, sphere, cylinder, cone, pyramid, torus, or plane. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. A pyramid is a square base (width and depth) with an apex (height). Omit transform.position to center the object on the camera focus. An explicit transform.position still wins. Rotation is degrees, Y is up, units are meters. Planes lie flat (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
+    description: 'Create a parametric mesh: box, sphere, cylinder, cone, pyramid, torus, or plane. Boxes are id\'d cube_1, cube_2, … unless you pass id or name. A pyramid is a square base (width and depth) with an apex (height). Omit transform.position to rest the shape on the ground (lowest point at Y=0) under the camera focus. An explicit transform.position still wins and is not dropped onto the floor. Rotation is degrees, Y is up, units are meters. Planes lie flat (rotated -90° on X) unless you override rotation. Pass material.preset such as gold, clay, wood, or glass.',
     inputSchema: {
       type: 'object',
       required: ['type'],
@@ -779,8 +846,17 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'delete_object',
     undoable: true,
-    description: 'Delete objects and their descendants. Defaults to the selection. Locked objects are refused.',
-    inputSchema: { type: 'object', properties: { id: idSchema, ids: { type: 'array', items: { type: 'string' } } } },
+    description: 'Delete the current selection. In Object mode, or when id/ids are passed, deletes those objects and their descendants. In Edit mode, Delete removes only the selected vertices, edges, or faces (pass kind plus index or indices to do that explicitly). A cube keeps the rest of its faces. Locked objects are refused. If the mesh would be left with nothing, the object is removed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        ids: { type: 'array', items: { type: 'string' } },
+        kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
+        index: { type: 'number' },
+        indices: { type: 'array', items: { type: 'number' } },
+      },
+    },
     run: deleteObject,
   },
   {
@@ -1136,14 +1212,15 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'transform_sub_element',
     undoable: true,
-    description: 'Translate, rotate (degrees), or scale the vertices of a vertex, edge, or face around that element\'s center. Translate is in the object\'s local axes, meters. This is what the sub-object gizmo commits.',
+    description: 'Translate, rotate (degrees), or scale the vertices of a vertex, edge, or face. One element pivots on its own center. Pass indices to transform every selected component around their shared centroid; a vertex shared by two faces moves once. Translate is in the object\'s local axes, meters. This is what the sub-object gizmo commits.',
     inputSchema: {
       type: 'object',
-      required: ['id', 'kind', 'index'],
+      required: ['id', 'kind'],
       properties: {
         id: idSchema,
         kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
         index: { type: 'number' },
+        indices: { type: 'array', items: { type: 'number' } },
         translate: vec3,
         rotate: vec3,
         scale: vec3,

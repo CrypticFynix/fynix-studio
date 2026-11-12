@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
 import { markerUsesDepthTest, showCommittedDrawEdges, showSolidObjectEdges } from '../core/drawVisibility.ts'
-import { gridPoseAfterDrawExit, shouldRestoreGrid } from '../core/studioGrid.ts'
+import { gridPoseAfterDrawExit, gridVisibility, shouldRestoreGrid } from '../core/studioGrid.ts'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { formatChord } from '../core/keymap.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
@@ -16,7 +16,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { canonical } from '../core/canonical.ts'
 import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
-import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, pickSubElement, transformSubElementInto } from '../core/mesh.ts'
+import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, pickSubElement, selectionCentroid, transformSelectionInto } from '../core/mesh.ts'
+import { isAncestor } from '../core/graph.ts'
 import { geometryFromMesh } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
@@ -292,6 +293,8 @@ function ShadowCatcher() {
 }
 
 function StudioGrid() {
+  const snap = useEngine()
+  const visible = gridVisibility(snap.view.editorMode, snap.view.drawPlane).world
   const ref = useRef<THREE.Mesh>(null)
   useLayoutEffect(() => {
     const mesh = ref.current
@@ -307,7 +310,8 @@ function StudioGrid() {
       material.transparent = true
       material.needsUpdate = true
     }
-  }, [])
+  }, [visible])
+  if (!visible) return null
   return (
     <Grid
       ref={ref}
@@ -1060,8 +1064,8 @@ function MeshOverlay({
     writeEdges(selectedEdgeGeo.current, live, split.selectedEdgeIndices)
     writePoints(pointGeo.current, live, split.idleVertexIndices)
     writePoints(selectedPointGeo.current, live, split.selectedVertexIndices)
-    const selectedFace = current.find((item) => item.kind === 'face') ?? null
-    const faceVisible = selectedFace ? writeFaceFill(faceGeo.current, live, selectedFace.index) : false
+    const selectedFaces = current.filter((item) => item.kind === 'face').map((item) => item.index)
+    const faceVisible = writeFaceFills(faceGeo.current, live, selectedFaces)
     if (faceMesh.current) faceMesh.current.visible = faceVisible
   }
 
@@ -1205,14 +1209,37 @@ function writeFaceFill(geometry: THREE.BufferGeometry | null, mesh: EditableMesh
   return true
 }
 
+function writeFaceFills(geometry: THREE.BufferGeometry | null, mesh: EditableMesh, faceIndices: number[]) {
+  if (!geometry) return false
+  const triangles = faceIndices.flatMap((faceIndex) => faceTriangleCorners(mesh, faceIndex))
+  if (triangles.length === 0) return false
+  const attribute = ensurePositions(geometry, triangles.length * 9)
+  const array = attribute.array as Float32Array
+  let offset = 0
+  for (const [a, b, c] of triangles) {
+    for (const point of [a, b, c]) {
+      array[offset++] = point.x
+      array[offset++] = point.y
+      array[offset++] = point.z
+    }
+  }
+  attribute.needsUpdate = true
+  geometry.setDrawRange(0, offset / 3)
+  geometry.computeBoundingSphere()
+  return true
+}
+
 function SubGizmo() {
   const snap = useEngine()
   const sub = snap.scene.subSelection
   const helper = useMemo(() => new THREE.Object3D(), [])
   const controls = useRef<{ enabled: boolean } | null>(null)
-  const drag = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 } | null>(null)
+  const drag = useRef<{ position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3; items: Array<{ kind: SubElementKind; index: number }> } | null>(null)
   const preview = useRef<EditableMesh | null>(null)
   const object = sub ? snap.scene.objects[sub.objectId] : undefined
+  const selectedItems = (snap.scene.subSelections ?? []).filter((item) => item.objectId === sub?.objectId && item.kind === sub?.kind)
+  const items = selectedItems.length > 0 ? selectedItems : sub ? [sub] : []
+  const itemKey = items.map((item) => `${item.kind}:${item.index}`).join('|')
 
   useFrame(() => {
     if (controls.current) controls.current.enabled = !isExtruding()
@@ -1222,7 +1249,7 @@ function SubGizmo() {
     const node = sub ? getNode(sub.objectId) : undefined
     const mesh = object?.mesh
     if (!node || !sub || !mesh) return
-    const center = elementCenter(mesh, sub.kind, sub.index)
+    const center = items.length > 0 ? selectionCentroid(mesh, items) : elementCenter(mesh, sub.kind, sub.index)
     node.add(helper)
     helper.position.set(center.x, center.y, center.z)
     helper.rotation.set(0, 0, 0)
@@ -1230,7 +1257,7 @@ function SubGizmo() {
     return () => {
       node.remove(helper)
     }
-  }, [helper, object?.mesh, sub])
+  }, [helper, itemKey, object?.mesh, sub])
 
   if (!sub || !object?.mesh || object.locked || !object.visible) return null
   const snapOn = snap.view.gridSnap
@@ -1250,7 +1277,8 @@ function SubGizmo() {
       onMouseDown={() => {
         armGizmo()
         setDragging(sub.objectId, true)
-        drag.current = { position: helper.position.clone(), quaternion: helper.quaternion.clone(), scale: helper.scale.clone() }
+        const list = items.length > 0 ? items.map((item) => ({ kind: item.kind, index: item.index })) : [{ kind: sub.kind, index: sub.index }]
+        drag.current = { position: helper.position.clone(), quaternion: helper.quaternion.clone(), scale: helper.scale.clone(), items: list }
         preview.current = { positions: object.mesh!.positions.map((position) => ({ ...position })), faces: object.mesh!.faces, edited: true }
       }}
       onObjectChange={() => {
@@ -1263,7 +1291,7 @@ function SubGizmo() {
           pushLiveMesh(sub.objectId, mesh)
           return
         }
-        transformSubElementInto(mesh, target, sub.kind, sub.index, change)
+        transformSelectionInto(mesh, target, start.items, change)
         pushLiveMesh(sub.objectId, target)
       }}
       onMouseUp={() => {
@@ -1272,12 +1300,19 @@ function SubGizmo() {
         setDragging(sub.objectId, false)
         releaseGizmo()
         const change = start && mesh && sub ? deltaFromHelper(helper, start) : null
+        const list = start?.items ?? []
         preview.current = null
-        if (!change || !sub) {
+        if (!change || !sub || list.length === 0) {
           if (sub) restoreLiveMesh(sub.objectId)
           return
         }
-        const result = engine.execute('transform_sub_element', { id: sub.objectId, kind: sub.kind, index: sub.index, ...change }, { source: 'human' })
+        const result = engine.execute('transform_sub_element', {
+          id: sub.objectId,
+          kind: list[0].kind,
+          index: list[list.length - 1].index,
+          indices: list.map((item) => item.index),
+          ...change,
+        }, { source: 'human' })
         if (!result.ok) restoreLiveMesh(sub.objectId)
       }}
     />
@@ -1313,6 +1348,7 @@ function Gizmo() {
   const [target, setTarget] = useState<THREE.Object3D | null>(null)
   const controls = useRef<{ enabled: boolean } | null>(null)
   const dragStart = useRef<Transform | null>(null)
+  const groupDrag = useRef<{ starts: Map<string, THREE.Matrix4>; primaryStart: THREE.Matrix4 } | null>(null)
 
   useFrame(() => {
     if (controls.current) controls.current.enabled = !isExtruding()
@@ -1340,17 +1376,60 @@ function Gizmo() {
       scaleSnap={snapOn ? snap.view.snapScale : null}
       onMouseDown={() => {
         armGizmo()
+        const scene = engine.getScene()
+        const others = scene.selection.filter((id) => {
+          if (id === primary) return false
+          const obj = scene.objects[id]
+          if (!obj || obj.locked || !obj.visible) return false
+          return !isAncestor(scene, primary, id) && !isAncestor(scene, id, primary)
+        })
+        const starts = new Map<string, THREE.Matrix4>()
+        for (const id of others) {
+          const node = getNode(id)
+          if (!node) continue
+          node.updateWorldMatrix(true, false)
+          starts.set(id, node.matrixWorld.clone())
+          setDragging(id, true)
+        }
         setDragging(primary, true)
+        target.updateWorldMatrix(true, false)
+        groupDrag.current = starts.size > 0 ? { starts, primaryStart: target.matrixWorld.clone() } : null
         dragStart.current = readTransform(target)
+      }}
+      onObjectChange={() => {
+        const drag = groupDrag.current
+        if (!drag) return
+        target.updateWorldMatrix(true, false)
+        const delta = target.matrixWorld.clone().multiply(drag.primaryStart.clone().invert())
+        for (const [id, start] of drag.starts) {
+          const node = getNode(id)
+          if (!node) continue
+          applyWorldMatrix(node, delta.clone().multiply(start))
+        }
       }}
       onMouseUp={() => {
         const next = readTransform(target)
         const start = dragStart.current
+        const drag = groupDrag.current
+        const companions = drag ? [...drag.starts.keys()] : []
         setDragging(primary, false)
+        for (const id of companions) setDragging(id, false)
+        groupDrag.current = null
         releaseGizmo()
+        const commands: Array<{ name: string; args: Record<string, unknown> }> = []
         if (start && !sameTransform(start, next)) {
-          engine.execute('set_transform', { id: primary, position: next.position, rotation: next.rotation, scale: next.scale }, { source: 'human' })
+          commands.push({ name: 'set_transform', args: { id: primary, position: next.position, rotation: next.rotation, scale: next.scale } })
         }
+        for (const id of companions) {
+          const node = getNode(id)
+          const obj = engine.getScene().objects[id]
+          if (!node || !obj) continue
+          const moved = readTransform(node)
+          if (sameTransform(obj.transform, moved)) continue
+          commands.push({ name: 'set_transform', args: { id, position: moved.position, rotation: moved.rotation, scale: moved.scale } })
+        }
+        if (commands.length === 1) engine.execute(commands[0].name, commands[0].args, { source: 'human' })
+        else if (commands.length > 1) engine.executeBatch(commands, { source: 'human', undoAsOne: true })
       }}
     />
   )
@@ -1498,6 +1577,7 @@ function ScreenSubPicker() {
       pick(event)
     }
     const onDown = (event: PointerEvent) => {
+      if (event.target !== dom && !dom.contains(event.target as Node)) return
       if (event.button !== 0 || isExtruding() || gizmoBlocksPicking()) return
       const hit = pick(event, true)
       if (!hit) return
@@ -1512,11 +1592,11 @@ function ScreenSubPicker() {
       for (const painter of subHoverPainters.values()) painter.hide()
     }
     dom.addEventListener('pointermove', onMove)
-    dom.addEventListener('pointerdown', onDown)
+    window.addEventListener('pointerdown', onDown)
     dom.addEventListener('pointerleave', onLeave)
     return () => {
       dom.removeEventListener('pointermove', onMove)
-      dom.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('pointerdown', onDown)
       dom.removeEventListener('pointerleave', onLeave)
     }
   }, [camera, gl, size])
@@ -1825,6 +1905,20 @@ function CameraRig() {
     if (current.t >= 1) anim.current = null
   })
   return null
+}
+
+function applyWorldMatrix(node: THREE.Object3D, world: THREE.Matrix4) {
+  const parent = node.parent
+  parent?.updateWorldMatrix(true, false)
+  const local = parent ? parent.matrixWorld.clone().invert().multiply(world) : world.clone()
+  const position = new THREE.Vector3()
+  const quaternion = new THREE.Quaternion()
+  const scale = new THREE.Vector3()
+  local.decompose(position, quaternion, scale)
+  node.position.copy(position)
+  node.quaternion.copy(quaternion)
+  node.scale.copy(scale)
+  node.updateWorldMatrix(true, false)
 }
 
 function readTransform(object: THREE.Object3D): Transform {

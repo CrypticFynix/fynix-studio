@@ -80,16 +80,16 @@ describe('draw commands', () => {
     expect(engine.getScene().objects[rectangleId].mesh!.faces.length).toBe(6)
   })
 
-  it('centers a new primitive on the camera focus unless a position is given', () => {
+  it('rests a new primitive on the ground under the camera focus unless a position is given', () => {
     setCameraFocus({ x: 2, y: 3, z: -1 })
     const engine = new CommandEngine()
     engine.execute('create_primitive', { type: 'box', id: 'cube_1' })
-    expect(engine.getScene().objects.cube_1.transform.position).toEqual({ x: 2, y: 3, z: -1 })
+    expect(engine.getScene().objects.cube_1.transform.position).toEqual({ x: 2, y: 0.5, z: -1 })
     engine.execute('create_primitive', { type: 'box', id: 'cube_2', transform: { position: { x: 0, y: 0.5, z: 4 } } })
     expect(engine.getScene().objects.cube_2.transform.position).toEqual({ x: 0, y: 0.5, z: 4 })
     expect(engine.getToolsSchema().some((tool) => tool.name === 'set_draw_plane')).toBe(true)
     expect(engine.getToolsSchema().some((tool) => tool.name === 'draw_circle')).toBe(true)
-    expect(engine.getProtocol().version).toBe('0.7.8')
+    expect(engine.getProtocol().version).toBe('0.7.9')
     setCameraFocus({ x: 0, y: 1.15, z: 0 })
   })
 })

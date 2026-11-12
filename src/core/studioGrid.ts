@@ -34,3 +34,18 @@ export function gridPoseAfterDrawExit(): GridPose {
 export function shouldRestoreGrid(previousMode: EditorMode, nextMode: EditorMode) {
   return previousMode === 'draw' && nextMode !== 'draw'
 }
+
+/** An axis XZ plane on Y=0 is the world ground. Another grid there would stack on top of it. */
+export function drawPlaneIsWorldGround(plane: DrawPlane | null) {
+  return plane?.kind === 'axis' && plane.plane === 'XZ' && Math.abs(plane.origin.y) < 1e-3
+}
+
+/**
+ * One grid at a time. Draw mode shows the drawing plane's grid and hides the ground,
+ * unless that plane is the ground itself.
+ */
+export function gridVisibility(editorMode: EditorMode, plane: DrawPlane | null): { world: boolean; draw: boolean } {
+  if (editorMode !== 'draw' || !plane) return { world: true, draw: false }
+  if (drawPlaneIsWorldGround(plane)) return { world: true, draw: false }
+  return { world: false, draw: true }
+}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { worldDrawFrame } from '../core/drawCommands.ts'
+import { gridVisibility } from '../core/studioGrid.ts'
 import { collectDrawReferences, resolveDrawSnap, type DrawRef, type GuideSegment } from '../core/drawSnap.ts'
 import { drawModeAfterOrbit, orbitGestureExitsDraw } from '../core/drawSession.ts'
 import { frameFromFace, placeUv, projectUv, rayHitPlane, type Uv } from '../core/drawPlane.ts'
@@ -162,7 +163,7 @@ function DrawPlaneGuide() {
     }
     return helper
   }, [snap.view.drawPlane, frame?.extent])
-  if (!frame || !grid) return null
+  if (!frame || !grid || !gridVisibility(snap.view.editorMode, snap.view.drawPlane).draw) return null
   const normal = new THREE.Vector3(frame.world.normal.x, frame.world.normal.y, frame.world.normal.z)
   const origin = new THREE.Vector3(frame.world.origin.x, frame.world.origin.y, frame.world.origin.z)
   const facing = camera.position.clone().sub(origin).dot(normal) >= 0 ? 1 : -1

@@ -148,6 +148,13 @@ export function centerOnFocus(geometry: GeometryParams, rotation: Vec3, scale: V
   return { x: focus.x - center.x, y: focus.y - center.y, z: focus.z - center.z }
 }
 
+/** Keep the footprint centered on `focus` in XZ and rest the lowest point on Y=0. */
+export function seatOnGround(geometry: GeometryParams, rotation: Vec3, scale: Vec3, focus: Vec3): Vec3 {
+  const matrix = matrixFromTransform({ position: { x: 0, y: 0, z: 0 }, rotation, scale })
+  const bounds = transformBounds(localBounds(geometry), matrix)
+  return { x: focus.x - bounds.center.x, y: -bounds.min.y, z: focus.z - bounds.center.z }
+}
+
 export function liftToGround(geometry: GeometryParams, rotation: Vec3, scale: Vec3): number {
   const matrix = matrixFromTransform({ position: { x: 0, y: 0, z: 0 }, rotation, scale })
   return -transformBounds(localBounds(geometry), matrix).min.y

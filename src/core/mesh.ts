@@ -319,14 +319,37 @@ function signedArea(loop: Array<{ u: number; v: number }>) {
   return area / 2
 }
 
+export type SelectionItem = { kind: SubElementKind; index: number }
+
+export function collectSelectionVertices(mesh: EditableMesh, items: readonly SelectionItem[]): number[] {
+  const ids = new Set<number>()
+  for (const item of items) {
+    for (const index of elementVertexIndices(mesh, item.kind, item.index)) ids.add(index)
+  }
+  return [...ids]
+}
+
+/** Shared pivot for a multi-selection: the centroid of its vertices, each vertex once. */
+export function selectionCentroid(mesh: EditableMesh, items: readonly SelectionItem[]): Vec3 {
+  return average(collectSelectionVertices(mesh, items).map((index) => mesh.positions[index]))
+}
+
 export function transformSubElement(
   mesh: EditableMesh,
   kind: SubElementKind,
   index: number,
   change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
 ): EditableMesh {
+  return transformSelection(mesh, [{ kind, index }], change)
+}
+
+export function transformSelection(
+  mesh: EditableMesh,
+  items: readonly SelectionItem[],
+  change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
+): EditableMesh {
   const target: EditableMesh = { positions: [], faces: [], edited: true }
-  transformSubElementInto(mesh, target, kind, index, change)
+  transformSelectionInto(mesh, target, items, change)
   target.faces = mesh.faces.map((face) => [...face])
   target.holes = mesh.holes?.map((entry) => entry?.map((loop) => [...loop]))
   target.wires = mesh.wires?.map((wire) => [...wire])
@@ -339,6 +362,18 @@ export function transformSubElementInto(
   target: EditableMesh,
   kind: SubElementKind,
   index: number,
+  change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
+): EditableMesh {
+  const indices = elementVertexIndices(source, kind, index)
+  if (indices.length === 0) throw new Error(`No ${kind} #${index} on this mesh.`)
+  return transformSelectionInto(source, target, [{ kind, index }], change)
+}
+
+/** Moves every selected component around one centroid. A vertex shared by two faces moves once. */
+export function transformSelectionInto(
+  source: EditableMesh,
+  target: EditableMesh,
+  items: readonly SelectionItem[],
   change: { translate?: Vec3; rotate?: Vec3; scale?: Vec3 },
 ): EditableMesh {
   if (target.positions.length !== source.positions.length) {
@@ -356,8 +391,8 @@ export function transformSubElementInto(
   target.holes = source.holes
   target.wires = source.wires
   target.edited = true
-  const indices = elementVertexIndices(source, kind, index)
-  if (indices.length === 0) throw new Error(`No ${kind} #${index} on this mesh.`)
+  const indices = collectSelectionVertices(source, items)
+  if (indices.length === 0) throw new Error('Nothing selected to transform.')
   const center = average(indices.map((vertex) => source.positions[vertex]))
   for (const vertex of indices) {
     const current = source.positions[vertex]
