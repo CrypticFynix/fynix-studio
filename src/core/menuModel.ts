@@ -104,7 +104,8 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
       items: [
         item('tool-move', 'Move', 'set_transform_mode', shortcut(keys, 'translate'), false, { mode: 'translate' }),
         item('tool-rotate', 'Rotate', 'set_transform_mode', shortcut(keys, 'rotate'), false, { mode: 'rotate' }),
-        item('tool-scale', 'Scale', 'set_transform_mode', shortcut(keys, 'scale'), false, { mode: 'scale' }),
+        item('tool-scale', 'Scale', 'begin_scale', shortcut(keys, 'scale')),
+        item('tool-constraint', 'Constraint', 'begin_constraint', shortcut(keys, 'constrain')),
         item('tool-draw', 'Draw', 'set_editor_mode', shortcut(keys, 'drawMode'), false, { mode: 'draw' }),
         item('tool-extrude', 'Extrude', 'arm_extrude', shortcut(keys, 'extrude'), !ctx.canExtrude),
         item('tool-fill', 'Fill', 'fill', shortcut(keys, 'fill')),

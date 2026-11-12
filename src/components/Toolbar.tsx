@@ -6,6 +6,7 @@ import {
   Copy,
   Cylinder,
   Globe,
+  ChevronDown,
   Magnet,
   PanelRight,
   Plus,
@@ -20,7 +21,10 @@ import {
 import { useRef, type ReactElement } from 'react'
 import type { PrimitiveType } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
+import { GRID_SIZE_PRESETS } from '../core/gridLayout.ts'
 import { formatChord } from '../core/keymap.ts'
+import { writeGridSize } from '../lib/gridPrefs.ts'
+import { browserStorage } from '../lib/aiStudioPrefs.ts'
 import { useKeymap } from '../lib/keybindings.ts'
 import { engine } from '../studio.ts'
 import { MenuBar } from './MenuBar.tsx'
@@ -29,6 +33,11 @@ import { Button } from './ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Separator } from './ui/separator.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
+
+function chooseGridSize(size: number) {
+  writeGridSize(browserStorage(), size)
+  engine.execute('set_grid_snap', { enabled: true, translation: size }, { source: 'human' })
+}
 
 const PRIMITIVES: Array<{ type: PrimitiveType; label: string; icon: typeof Box }> = [
   { type: 'box', label: 'Box', icon: Box },
@@ -68,7 +77,7 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.10</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.11</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -112,7 +121,7 @@ export function Toolbar({
             </Button>
           </IconTip>
           <IconTip label={`Scale (${formatChord(keymap.scale)})`}>
-            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label={`Scale (${formatChord(keymap.scale)})`} aria-pressed={mode === 'scale'} onClick={() => engine.execute('set_transform_mode', { mode: 'scale' }, { source: 'human' })}>
+            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label={`Scale (${formatChord(keymap.scale)})`} aria-pressed={mode === 'scale'} onClick={() => engine.execute('begin_scale', {}, { source: 'human' })}>
               <ScaleToolIcon />
             </Button>
           </IconTip>
@@ -128,16 +137,43 @@ export function Toolbar({
             {snap.view.space === 'world' ? 'World' : 'Local'}
           </Button>
         </IconTip>
-        <IconTip label="Grid snap">
-          <Button
-            variant={snap.view.gridSnap ? 'secondary' : 'ghost'}
-            size="icon"
-            aria-label="Toggle grid snap"
-            onClick={() => engine.execute('set_grid_snap', {}, { source: 'human' })}
-          >
-            <Magnet />
-          </Button>
-        </IconTip>
+        <div className="flex items-center">
+          <IconTip label="Grid snap">
+            <Button
+              variant={snap.view.gridSnap ? 'secondary' : 'ghost'}
+              size="icon"
+              aria-label="Toggle grid snap"
+              onClick={() => engine.execute('set_grid_snap', {}, { source: 'human' })}
+            >
+              <Magnet />
+            </Button>
+          </IconTip>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="w-6" aria-label="Grid size">
+                <ChevronDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuLabel>Grid size ({snap.view.snapTranslation})</DropdownMenuLabel>
+              {GRID_SIZE_PRESETS.map((size) => (
+                <DropdownMenuItem key={size} onSelect={() => chooseGridSize(size)}>
+                  {size}{snap.view.snapTranslation === size ? ' · current' : ''}
+                </DropdownMenuItem>
+              ))}
+              <form
+                className="flex gap-1 px-2 py-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const value = Number(new FormData(event.currentTarget).get('size'))
+                  if (value > 0) chooseGridSize(value)
+                }}
+              >
+                <input name="size" inputMode="decimal" placeholder="Custom" className="w-full rounded border border-white/10 bg-transparent px-2 py-1 text-xs" />
+              </form>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
         <Separator orientation="vertical" className="mx-1 h-7" />
         <IconTip label="Place on ground">
           <Button variant="ghost" size="icon" aria-label="Place on ground" onClick={() => engine.execute('place_on_ground', {}, { source: 'human' })}>

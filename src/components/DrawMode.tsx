@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { worldDrawFrame } from '../core/drawCommands.ts'
-import { gridVisibility } from '../core/studioGrid.ts'
+import { gridVisibility, drawPlaneIsWorldGround } from '../core/studioGrid.ts'
+import { drawGridSpec, xzSnapPhase } from '../core/gridLayout.ts'
 import { collectDrawReferences, resolveDrawSnap, type DrawRef, type GuideSegment } from '../core/drawSnap.ts'
 import { drawModeAfterOrbit, orbitGestureExitsDraw } from '../core/drawSession.ts'
 import { frameFromFace, placeUv, projectUv, rayHitPlane, type Uv } from '../core/drawPlane.ts'
@@ -144,7 +145,8 @@ function DrawPlaneGuide() {
   const frame = worldDrawFrame(engine.getScene(), engine.getView().drawPlane)
   const grid = useMemo(() => {
     if (!frame || !snap.view.drawPlane) return null
-    const helper = new THREE.GridHelper(Math.max(frame.extent * 2, 8), 16, '#8ee0c6', '#3c4654')
+    const spec = drawGridSpec(frame.extent, Math.max(snap.view.snapTranslation, 0.01))
+    const helper = new THREE.GridHelper(spec.size, spec.divisions, '#8ee0c6', '#3c4654')
     helper.rotation.x = Math.PI / 2
     helper.renderOrder = -1
     helper.traverse((child) => {
@@ -162,12 +164,12 @@ function DrawPlaneGuide() {
       item.polygonOffsetUnits = 4
     }
     return helper
-  }, [snap.view.drawPlane, frame?.extent])
+  }, [snap.view.drawPlane, snap.view.snapTranslation, frame?.extent])
   if (!frame || !grid || !gridVisibility(snap.view.editorMode, snap.view.drawPlane).draw) return null
   const normal = new THREE.Vector3(frame.world.normal.x, frame.world.normal.y, frame.world.normal.z)
   const origin = new THREE.Vector3(frame.world.origin.x, frame.world.origin.y, frame.world.origin.z)
   const facing = camera.position.clone().sub(origin).dot(normal) >= 0 ? 1 : -1
-  const sunk = origin.addScaledVector(normal, -facing * 0.012)
+  const sunk = origin.addScaledVector(normal, -facing * 0.001)
   const basis = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(frame.world.u.x, frame.world.u.y, frame.world.u.z),
     new THREE.Vector3(frame.world.v.x, frame.world.v.y, frame.world.v.z),
@@ -303,6 +305,9 @@ function DrawController() {
       const refs = collectDrawReferences(engine.getScene(), frame.world, stroke.points)
       const view = engine.getView()
       const anchor = stroke.points[stroke.points.length - 1] ?? null
+      const gridPhase = view.drawPlane && drawPlaneIsWorldGround(view.drawPlane) && view.drawPlane.kind === 'axis'
+        ? xzSnapPhase(view.drawPlane.origin, view.snapTranslation)
+        : { u: 0, v: 0 }
       const direct = nearestRef(hit.uv, refs, radius)
       if (!event.altKey) trackAcquire(direct, performance.now())
       const snapped = resolveDrawSnap({
@@ -314,6 +319,7 @@ function DrawController() {
         refs,
         acquired: acquiredRefs().map((point) => point.uv),
         gridStep: view.gridSnap && view.snapTranslation > 0 ? view.snapTranslation : null,
+        gridPhase,
         closeTo: stroke.points.length >= 3 ? stroke.points[0] : null,
       })
       return { ...snapped, frame }

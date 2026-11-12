@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import { arcPoints, circlePoints, ensurePositive, rectanglePoints, regularPolygonPoints } from './drawShapes.ts'
 import { fail } from './errors.ts'
 import { imprintFace } from './imprint.ts'
+import { finalizeEditedMesh } from './meshCommit.ts'
 import { claimId, isValidId, prettyName, resolveObject, slug, takeAutoId } from './ids.ts'
 import { listedSubSelections, replaceSubSelection } from './selection.ts'
 import { DEFAULT_MATERIAL } from './materials.ts'
@@ -101,7 +102,7 @@ function commitShape(state: AppState, resolved: ResolvedPlane, points: Uv[], clo
     if (obj.locked) fail(`${obj.name} is locked.`)
     const beforeFaces = obj.mesh.faces.length
     try {
-      obj.mesh = imprintFace(obj.mesh, resolved.faceIndex, [closed ? [...worldPoints, worldPoints[0]] : worldPoints])
+      obj.mesh = finalizeEditedMesh(imprintFace(obj.mesh, resolved.faceIndex, [closed ? [...worldPoints, worldPoints[0]] : worldPoints]))
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Could not draw on that face.')
     }
@@ -404,7 +405,7 @@ export const DRAW_COMMANDS: CommandDef[] = [
       } else fail('Provide points or polylines.')
       const beforeFaces = obj.mesh.faces.length
       try {
-        obj.mesh = imprintFace(obj.mesh, hostFace, polylines)
+        obj.mesh = finalizeEditedMesh(imprintFace(obj.mesh, hostFace, polylines))
       } catch (error) {
         fail(error instanceof Error ? error.message : 'Could not split that face.')
       }
@@ -441,7 +442,7 @@ function fillCommand(state: AppState, args: Record<string, unknown>): HandlerRes
   } catch (error) {
     fail(error instanceof Error ? error.message : 'Could not fill that selection.')
   }
-  obj.mesh = outcome.mesh
+  obj.mesh = finalizeEditedMesh(outcome.mesh)
   state.scene.selection = [obj.id]
   if (outcome.action === 'face' && outcome.faceIndex != null) {
     replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: outcome.faceIndex })

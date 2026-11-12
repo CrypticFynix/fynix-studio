@@ -23,6 +23,7 @@ export type ActionId =
   | 'showShortcuts'
   | 'preferences'
   | 'cancel'
+  | 'constrain'
 
 export type Chord = {
   key: string
@@ -67,6 +68,7 @@ export const ACTION_IDS: ActionId[] = [
   'showShortcuts',
   'preferences',
   'cancel',
+  'constrain',
 ]
 
 export const ACTION_LABELS: Record<ActionId, string> = {
@@ -93,7 +95,8 @@ export const ACTION_LABELS: Record<ActionId, string> = {
   focusPrompt: 'Focus the prompt',
   showShortcuts: 'Show shortcuts',
   preferences: 'Preferences',
-  cancel: 'Cancel stroke, extrude, or clear selection',
+  cancel: 'Cancel stroke, extrude, scale, or clear selection',
+  constrain: 'Set distance',
 }
 
 const chord = (key: string, mod = false, shift = false, alt = false): Chord => ({ key, mod, shift, alt })
@@ -124,6 +127,7 @@ export function defaultKeymap(): Keymap {
     showShortcuts: chord('?', false, true),
     preferences: chord(',', true),
     cancel: chord('Escape'),
+    constrain: chord('c'),
   }
 }
 

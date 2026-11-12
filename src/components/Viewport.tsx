@@ -4,6 +4,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
+import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './GestureTools.tsx'
+import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { markerUsesDepthTest, showCommittedDrawEdges, showSolidObjectEdges } from '../core/drawVisibility.ts'
 import { gridPoseAfterDrawExit, gridVisibility, shouldRestoreGrid } from '../core/studioGrid.ts'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
@@ -165,9 +167,13 @@ export function Viewport() {
         <RestoreWorldUp />
         <ExtrudeController />
         <ScreenSubPicker />
+        <ConstraintLayer />
+        <ScaleLayer />
         <ViewAxisBridge />
       </Canvas>
       <ExtrudeHud />
+      <ConstraintPanel />
+      <ScalePanel />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -316,10 +322,10 @@ function StudioGrid() {
     <Grid
       ref={ref}
       args={[40, 40]}
-      cellSize={0.5}
+      cellSize={Math.max(snap.view.snapTranslation, 0.01)}
       cellThickness={0.6}
       cellColor="#2c384c"
-      sectionSize={2}
+      sectionSize={Math.max(snap.view.snapTranslation, 0.01) * 4}
       sectionThickness={1.15}
       sectionColor="#46556e"
       fadeDistance={28}
@@ -1231,6 +1237,7 @@ function writeFaceFills(geometry: THREE.BufferGeometry | null, mesh: EditableMes
 
 function SubGizmo() {
   const snap = useEngine()
+  const scaling = useSyncExternalStore(subscribeScale, isScaling)
   const sub = snap.scene.subSelection
   const helper = useMemo(() => new THREE.Object3D(), [])
   const controls = useRef<{ enabled: boolean } | null>(null)
@@ -1268,6 +1275,7 @@ function SubGizmo() {
         if (node) patchGizmoArrows(node as unknown as THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void })
       }}
       object={helper}
+      enabled={!scaling}
       mode={snap.view.transformMode}
       space="local"
       size={0.7}
@@ -1343,6 +1351,7 @@ function deltaFromHelper(helper: THREE.Object3D, start: { position: THREE.Vector
 
 function Gizmo() {
   const snap = useEngine()
+  const scaling = useSyncExternalStore(subscribeScale, isScaling)
   const primary = snap.scene.selection[snap.scene.selection.length - 1]
   const object = primary ? snap.scene.objects[primary] : undefined
   const [target, setTarget] = useState<THREE.Object3D | null>(null)
@@ -1368,6 +1377,7 @@ function Gizmo() {
         if (node) patchGizmoArrows(node as unknown as THREE.Object3D & { updateMatrixWorld: (force?: boolean) => void })
       }}
       object={target}
+      enabled={!scaling}
       mode={snap.view.transformMode}
       space={snap.view.space}
       size={0.85}

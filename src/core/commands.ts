@@ -5,8 +5,13 @@ import { enterDrawMode } from './drawSession.ts'
 import { listedSubSelections, replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
-import { buildEditableMesh, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
+import { buildEditableMesh, collectSelectionVertices, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
 import { deleteSubElements, meshIsEmpty } from './meshEdit.ts'
+import { finalizeEditedMesh } from './meshCommit.ts'
+import { applyConstraint, measureConstraint, type ConstraintTarget } from './constraint.ts'
+import { armConstraint } from '../lib/constraintSession.ts'
+import { armScale } from '../lib/scaleSession.ts'
+import { planarNormal, scalePoint, type ScaleMode } from './scaleSelection.ts'
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
@@ -643,7 +648,7 @@ function deleteComponents(state: AppState, request: { id: string; kind: 'vertex'
     releaseEditIfTargetGone(state)
     return { data: { id: obj.id, kind: request.kind, indices, removedObject: true }, label: `Delete ${obj.name}` }
   }
-  obj.mesh = next
+  obj.mesh = finalizeEditedMesh(next)
   state.scene.selection = [obj.id]
   replaceSubSelection(state.scene, null)
   const noun = indices.length === 1 ? request.kind : `${request.kind}s`
@@ -653,7 +658,7 @@ function deleteComponents(state: AppState, request: { id: string; kind: 'vertex'
 function applySubTransform(state: AppState, id: string, kind: 'vertex' | 'edge' | 'face', index: number, change: { translate?: { x: number; y: number; z: number }; rotate?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } }) {
   const obj = lookupMesh(state, id, true)
   if (elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
-  obj.mesh = transformSubElement(obj.mesh!, kind, index, change)
+  obj.mesh = finalizeEditedMesh(transformSubElement(obj.mesh!, kind, index, change))
   state.scene.selection = [obj.id]
   replaceSubSelection(state.scene, { objectId: obj.id, kind, index })
   return obj
@@ -681,7 +686,7 @@ function transformSubElementCommand(state: AppState, args: Record<string, unknow
     for (const index of indices) {
       if (!Number.isInteger(index) || elementVertexIndices(obj.mesh!, kind, index).length === 0) fail(`No ${kind} #${index} on ${obj.name}.`)
     }
-    obj.mesh = transformSelection(obj.mesh!, indices.map((index) => ({ kind, index })), change)
+    obj.mesh = finalizeEditedMesh(transformSelection(obj.mesh!, indices.map((index) => ({ kind, index })), change))
     state.scene.selection = [obj.id]
     state.scene.subSelections = indices.map((index) => ({ objectId: obj.id, kind, index }))
     state.scene.subSelection = state.scene.subSelections[state.scene.subSelections.length - 1] ?? null
@@ -698,9 +703,9 @@ function moveElement(state: AppState, args: Record<string, unknown>, kind: 'vert
   const position = args.position ? { x: 0, y: 0, z: 0, ...readPartialVec(args.position, 'position') } : null
   const obj = lookupMesh(state, readString(args.id, 'id'), true)
   if (kind === 'vertex' && position) {
-    obj.mesh = moveVertices(obj.mesh!, [{ index, position }])
+    obj.mesh = finalizeEditedMesh(moveVertices(obj.mesh!, [{ index, position }]))
   } else if (delta) {
-    obj.mesh = transformSubElement(obj.mesh!, kind, index, { translate: delta })
+    obj.mesh = finalizeEditedMesh(transformSubElement(obj.mesh!, kind, index, { translate: delta }))
   } else fail('Provide delta or, for a vertex, position.')
   state.scene.selection = [obj.id]
   replaceSubSelection(state.scene, { objectId: obj.id, kind, index })
@@ -714,7 +719,7 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
   const origin = faceCenter(obj.mesh!, faceIndex)
   const normal = faceNormal(obj.mesh!, faceIndex)
   try {
-    obj.mesh = extrudeFace(obj.mesh!, faceIndex, distance)
+    obj.mesh = finalizeEditedMesh(extrudeFace(obj.mesh!, faceIndex, distance))
   } catch (error) {
     fail(error instanceof Error ? error.message : 'Could not extrude that face.')
   }
@@ -728,6 +733,148 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
   if (capStayed) replaceSubSelection(state.scene, { objectId: obj.id, kind: 'face', index: faceIndex })
   else replaceSubSelection(state.scene, null)
   return { label: `Extrude face #${faceIndex}`, data: { id: obj.id, faceIndex: capStayed ? faceIndex : null, distance } }
+}
+
+function readConstraintTarget(value: unknown, label: string): ConstraintTarget {
+  const record = asRecord(value, label)
+  const objectId = readString(record.objectId ?? record.id, `${label}.objectId`)
+  const kind = record.kind
+  if (kind !== 'object' && kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail(`${label}.kind must be object, vertex, edge, or face.`)
+  const index = kind === 'object' ? 0 : readNumber(record.index, `${label}.index`)
+  return { objectId, kind, index }
+}
+
+function beginConstraintCommand(state: AppState): HandlerResult {
+  const subs = listedSubSelections(state.scene)
+  if (subs.length >= 2) {
+    const first = { objectId: subs[subs.length - 2].objectId, kind: subs[subs.length - 2].kind, index: subs[subs.length - 2].index }
+    const second = { objectId: subs[subs.length - 1].objectId, kind: subs[subs.length - 1].kind, index: subs[subs.length - 1].index }
+    const distance = measureConstraint(state.scene, first, second, 1).distance || 1
+    armConstraint({ first, second, distance })
+    return { label: 'Constraint', data: { ready: true } }
+  }
+  if (state.view.editorMode === 'object' && state.scene.selection.length >= 2) {
+    const ids = state.scene.selection
+    const first = { objectId: ids[ids.length - 2], kind: 'object' as const, index: 0 }
+    const second = { objectId: ids[ids.length - 1], kind: 'object' as const, index: 0 }
+    const distance = measureConstraint(state.scene, first, second, 1).distance || 1
+    armConstraint({ first, second, distance })
+    return { label: 'Constraint', data: { ready: true } }
+  }
+  armConstraint()
+  return { label: 'Constraint', data: { ready: false } }
+}
+
+function beginScaleCommand(state: AppState): HandlerResult {
+  state.view.transformMode = 'scale'
+  const editable = state.view.editorMode === 'edit'
+    ? listedSubSelections(state.scene).length > 0
+    : state.view.editorMode !== 'draw' && state.scene.selection.length > 0
+  if (editable) armScale()
+  return { label: 'Scale', data: { mode: 'scale' } }
+}
+
+function setConstraintDistance(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const first = readConstraintTarget(args.first, 'first')
+  const second = readConstraintTarget(args.second, 'second')
+  const distance = readNumber(args.distance, 'distance')
+  if (first.objectId === second.objectId && first.kind === second.kind && first.index === second.index) {
+    fail('Pick two different elements.')
+  }
+  let applied
+  try {
+    applied = applyConstraint(state.scene, first, second, distance)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'Could not set that distance.')
+  }
+  return { label: `Distance ${distance}`, data: { distance, previous: applied.distance } }
+}
+
+function centroidOf(points: Vec3Like[]) {
+  const sum = points.reduce((total, point) => ({ x: total.x + point.x, y: total.y + point.y, z: total.z + point.z }), { x: 0, y: 0, z: 0 })
+  return { x: sum.x / points.length, y: sum.y / points.length, z: sum.z / points.length }
+}
+
+type Vec3Like = { x: number; y: number; z: number }
+
+function scaleSelectionCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const factor = readNumber(args.factor, 'factor')
+  const requested = args.mode
+  const mode: ScaleMode = requested === 'planar' || requested === 'x' || requested === 'y' || requested === 'z' || requested === 'uniform' ? requested : 'uniform'
+  if (Math.abs(factor - 1) < 1e-6) return { silent: true, data: { factor } }
+  const editing = state.view.editorMode === 'edit' && listedSubSelections(state.scene).length > 0
+  if (editing) scaleEditedVertices(state, factor, mode)
+  else scaleSelectedObjects(state, factor, mode)
+  return { label: `Scale ${mode} ×${factor}`, data: { factor, mode } }
+}
+
+function scaleEditedVertices(state: AppState, factor: number, mode: ScaleMode) {
+  const items = listedSubSelections(state.scene)
+  const objectId = items[0]?.objectId
+  if (!objectId || items.some((item) => item.objectId !== objectId)) fail('Scale one object at a time in Edit mode.')
+  const obj = lookupMesh(state, objectId, true)
+  const indices = collectSelectionVertices(obj.mesh!, items)
+  if (indices.length === 0) fail('Nothing to scale.')
+  const world = worldMatrix(state.scene, objectId)
+  const inverse = world.clone().invert()
+  const worldPoints = indices.map((index) => {
+    const point = obj.mesh!.positions[index]
+    const next = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(world)
+    return { x: next.x, y: next.y, z: next.z }
+  })
+  const pivot = centroidOf(worldPoints)
+  const normal = mode === 'planar' ? planarNormal(worldPoints, 1e-4) : null
+  const applied = mode === 'planar' && !normal ? 'uniform' : mode
+  const positions = obj.mesh!.positions.map((position) => ({ ...position }))
+  indices.forEach((index, slot) => {
+    const scaled = scalePoint(worldPoints[slot], pivot, factor, applied, normal)
+    const local = new THREE.Vector3(scaled.x, scaled.y, scaled.z).applyMatrix4(inverse)
+    positions[index] = { x: local.x, y: local.y, z: local.z }
+  })
+  obj.mesh = finalizeEditedMesh({ ...obj.mesh!, positions, faces: obj.mesh!.faces.map((face) => [...face]), edited: true })
+}
+
+function scaleSelectedObjects(state: AppState, factor: number, mode: ScaleMode) {
+  const ids = topmost(state.scene, state.scene.selection).filter((id) => state.scene.objects[id]?.kind === 'mesh' && state.scene.objects[id]?.mesh)
+  if (ids.length === 0) fail('Select a mesh to scale.')
+  for (const id of ids) assertEditable(state.scene.objects[id], 'scale it')
+  const samples: Vec3Like[] = []
+  for (const id of ids) {
+    const mesh = state.scene.objects[id].mesh!
+    const world = worldMatrix(state.scene, id)
+    for (const point of mesh.positions) {
+      const next = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(world)
+      samples.push({ x: next.x, y: next.y, z: next.z })
+    }
+  }
+  const pivot = centroidOf(samples)
+  const normal = mode === 'planar' ? planarNormal(samples, 1e-4) : null
+  const applied = mode === 'planar' && !normal ? 'uniform' : mode
+  const linear = scaleLinear(applied, factor, normal)
+  for (const id of ids) {
+    const world = worldMatrix(state.scene, id)
+    const moved = new THREE.Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z)
+      .multiply(linear)
+      .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+      .multiply(world)
+    setLocalFromWorldMatrix(state.scene, id, moved)
+  }
+}
+
+function scaleLinear(mode: ScaleMode, factor: number, normal: { x: number; y: number; z: number } | null) {
+  if (mode === 'x') return new THREE.Matrix4().makeScale(factor, 1, 1)
+  if (mode === 'y') return new THREE.Matrix4().makeScale(1, factor, 1)
+  if (mode === 'z') return new THREE.Matrix4().makeScale(1, 1, factor)
+  if (mode === 'planar' && normal) {
+    const n = new THREE.Vector3(normal.x, normal.y, normal.z).normalize()
+    const hint = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
+    const u = new THREE.Vector3().crossVectors(hint, n).normalize()
+    const v = new THREE.Vector3().crossVectors(n, u).normalize()
+    const basis = new THREE.Matrix4().makeBasis(u, v, n)
+    const scale = new THREE.Matrix4().makeScale(factor, factor, 1)
+    return basis.clone().multiply(scale).multiply(basis.clone().invert())
+  }
+  return new THREE.Matrix4().makeScale(factor, factor, factor)
 }
 
 function releaseEditIfTargetGone(state: AppState) {
@@ -1108,15 +1255,58 @@ export const COMMANDS: CommandDef[] = [
     },
     run: (state, args) => {
       if (args.enabled != null) state.view.gridSnap = readBoolean(args.enabled, 'enabled')
-      else state.view.gridSnap = !state.view.gridSnap
+      else if (args.translation == null) state.view.gridSnap = !state.view.gridSnap
       const translation = readOptionalNumber(args.translation, 'translation')
       const rotation = readOptionalNumber(args.rotation, 'rotation')
       const scale = readOptionalNumber(args.scale, 'scale')
       if (translation != null) state.view.snapTranslation = Math.max(0.01, translation)
       if (rotation != null) state.view.snapRotation = Math.max(1, rotation)
       if (scale != null) state.view.snapScale = Math.max(0.01, scale)
-      return { label: state.view.gridSnap ? 'Snap on' : 'Snap off', data: { enabled: state.view.gridSnap } }
+      return { label: state.view.gridSnap ? 'Snap on' : 'Snap off', data: { enabled: state.view.gridSnap, translation: state.view.snapTranslation } }
     },
+  },
+  {
+    name: 'begin_constraint',
+    undoable: false,
+    description: 'Start the distance tool. If two elements or two objects are already selected, the distance field opens immediately. Otherwise click the anchor, then the element that should move. View state, not undone.',
+    inputSchema: { type: 'object', properties: {} },
+    run: beginConstraintCommand,
+  },
+  {
+    name: 'begin_scale',
+    undoable: false,
+    description: 'Start mouse scale. Movement scales the selection around its centroid. X, Y, or Z locks one world axis. Click or Enter confirms. A planar selection scales in its plane until an axis is locked.',
+    inputSchema: { type: 'object', properties: {} },
+    run: beginScaleCommand,
+  },
+  {
+    name: 'set_constraint_distance',
+    undoable: true,
+    description: 'Set the distance between two elements. first stays put and second moves. kind is vertex, edge, face, or object. Distance is meters and must be greater than zero. Vertex pairs move along the line between them; faces move along the first face normal.',
+    inputSchema: {
+      type: 'object',
+      required: ['first', 'second', 'distance'],
+      properties: {
+        first: { type: 'object' },
+        second: { type: 'object' },
+        distance: { type: 'number' },
+      },
+    },
+    run: setConstraintDistance,
+  },
+  {
+    name: 'scale_selection',
+    undoable: true,
+    description: 'Scale the current selection around its centroid. mode is uniform, planar (in the selection plane), or x, y, z for a single world axis. factor is the scale multiplier. This is what the mouse scale tool commits.',
+    inputSchema: {
+      type: 'object',
+      required: ['factor'],
+      properties: {
+        factor: { type: 'number' },
+        mode: { type: 'string', enum: ['uniform', 'planar', 'x', 'y', 'z'] },
+      },
+    },
+    run: scaleSelectionCommand,
   },
   {
     name: 'get_scene_summary',

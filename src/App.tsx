@@ -32,6 +32,10 @@ import {
 import { ERROR_TOAST_MS, activeCommandError } from './lib/errorToast.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
+import { confirmActiveScale, onScaleKey } from './components/GestureTools.tsx'
+import { cancelConstraint } from './lib/constraintSession.ts'
+import { cancelScale, isScaling } from './lib/scaleSession.ts'
+import { readGridSize } from './lib/gridPrefs.ts'
 
 export default function App() {
   const snap = useEngine()
@@ -93,8 +97,19 @@ export default function App() {
   }, [snap.view.viewMode])
 
   useEffect(() => {
+    const stored = readGridSize(browserStorage())
+    if (stored !== engine.getView().snapTranslation) {
+      engine.execute('set_grid_snap', { enabled: engine.getView().gridSnap, translation: stored }, { source: 'human' })
+    }
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && onScaleKey(event.key)) {
+        event.preventDefault()
+        return
+      }
       const action = matchAction(event, keymap)
       if (!action) return
       if (action === 'undo') {
@@ -140,8 +155,19 @@ export default function App() {
         return
       }
       if (action === 'translate' || action === 'rotate' || action === 'scale') {
-        const mode = action === 'translate' ? 'translate' : action === 'rotate' ? 'rotate' : 'scale'
+        if (action === 'scale') {
+          event.preventDefault()
+          engine.execute('begin_scale', {}, { source: 'human' })
+          return
+        }
+        if (isScaling()) cancelScale()
+        const mode = action === 'translate' ? 'translate' : 'rotate'
         engine.execute('set_transform_mode', { mode }, { source: 'human' })
+        return
+      }
+      if (action === 'constrain') {
+        event.preventDefault()
+        engine.execute('begin_constraint', {}, { source: 'human' })
         return
       }
       if (action === 'selectAuto' || action === 'selectVertex' || action === 'selectEdge' || action === 'selectFace') {
@@ -169,6 +195,10 @@ export default function App() {
         return
       }
       if (action === 'finishStroke') {
+        if (confirmActiveScale()) {
+          event.preventDefault()
+          return
+        }
         if (engine.getView().editorMode === 'draw' && commitActiveDrawStroke()) {
           event.preventDefault()
           return
@@ -177,6 +207,8 @@ export default function App() {
         return
       }
       if (action === 'cancel') {
+        if (cancelScale()) return
+        if (cancelConstraint()) return
         if (abortExtrude()) return
         if (engine.getView().editorMode === 'draw') {
           clearAcquired()

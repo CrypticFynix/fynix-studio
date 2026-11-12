@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlaneFrame, Uv } from './drawPlane.ts'
+import { snapToLattice } from './gridLayout.ts'
 import { projectUv } from './drawPlane.ts'
 import { meshEdges } from './mesh.ts'
 import { worldMatrix } from './spatial.ts'
@@ -97,6 +98,8 @@ export function resolveDrawSnap(input: {
   refs: DrawRef[]
   acquired: Uv[]
   gridStep: number | null
+  /** Lattice phase so snap lands on the same crossings as the visible grid. */
+  gridPhase?: Uv | null
   closeTo: Uv | null
 }): { uv: Uv; kind: DrawSnapKind; closeable: boolean; axis: 'horizontal' | 'vertical' | null; guides: GuideSegment[] } {
   const cursor = { ...input.cursor }
@@ -107,19 +110,20 @@ export function resolveDrawSnap(input: {
   const direct = snapReferencePoint(cursor, input.refs, input.radius)
   if (direct) return { uv: { ...direct.uv }, kind: direct.kind, closeable: false, axis: null, guides: [] }
   const grid = input.gridStep && input.gridStep > 0 ? input.gridStep : null
+  const phase = input.gridPhase ?? { u: 0, v: 0 }
   if (input.anchor) {
-    const aligned = alignToReferences(cursor, input.radius, input.anchor, input.tool, referencePoints(input.refs, input.acquired), grid)
+    const aligned = alignToReferences(cursor, input.radius, input.anchor, input.tool, referencePoints(input.refs, input.acquired), grid, phase)
     if (aligned) return aligned
   } else {
     const guide = snapTrackingGuides(cursor, input.acquired, input.radius)
     if (guide) {
-      const uv = guide.kind === 'intersection' ? guide.uv : snapFreeAxes(cursor, guide.uv, grid)
+      const uv = guide.kind === 'intersection' ? guide.uv : snapFreeAxes(cursor, guide.uv, grid, phase)
       return { uv, kind: guide.kind, closeable: false, axis: null, guides: [] }
     }
   }
   if (grid) {
     return {
-      uv: { u: snapToStep(cursor.u, grid), v: snapToStep(cursor.v, grid) },
+      uv: { u: snapToLattice(cursor.u, grid, phase.u), v: snapToLattice(cursor.v, grid, phase.v) },
       kind: 'grid',
       closeable: false,
       axis: null,
@@ -129,25 +133,21 @@ export function resolveDrawSnap(input: {
   return { uv: cursor, kind: null, closeable: false, axis: null, guides: [] }
 }
 
-function snapToStep(value: number, step: number) {
-  return Math.round(value / step) * step
-}
-
 /** Keep an axis or element lock, and snap whichever coordinate is still free onto the grid. */
-function snapFreeAxes(cursor: Uv, locked: Uv, grid: number | null): Uv {
+function snapFreeAxes(cursor: Uv, locked: Uv, grid: number | null, phase: Uv): Uv {
   const lockU = Math.abs(locked.u - cursor.u) > 1e-6
   const lockV = Math.abs(locked.v - cursor.v) > 1e-6
   if (!grid) return { ...locked }
   return {
-    u: lockU ? locked.u : snapToStep(cursor.u, grid),
-    v: lockV ? locked.v : snapToStep(cursor.v, grid),
+    u: lockU ? locked.u : snapToLattice(cursor.u, grid, phase.u),
+    v: lockV ? locked.v : snapToLattice(cursor.v, grid, phase.v),
   }
 }
 
 type AxisLock = { value: number; from: Uv; distance: number }
 
 /** One dotted segment per active alignment. A horizontal guide can meet a vertical one. */
-function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawTool, points: Uv[], grid: number | null) {
+function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawTool, points: Uv[], grid: number | null, phase: Uv) {
   let lockU: AxisLock | null = null
   let lockV: AxisLock | null = null
   for (const point of points) {
@@ -185,8 +185,8 @@ function alignToReferences(cursor: Uv, radius: number, anchor: Uv, tool: DrawToo
   }
   if (!lockU && !lockV) return null
   const uv = {
-    u: lockU ? lockU.value : grid ? snapToStep(cursor.u, grid) : cursor.u,
-    v: lockV ? lockV.value : grid ? snapToStep(cursor.v, grid) : cursor.v,
+    u: lockU ? lockU.value : grid ? snapToLattice(cursor.u, grid, phase.u) : cursor.u,
+    v: lockV ? lockV.value : grid ? snapToLattice(cursor.v, grid, phase.v) : cursor.v,
   }
   const guides = [lockU, lockV]
     .filter((lock): lock is AxisLock => lock != null)
