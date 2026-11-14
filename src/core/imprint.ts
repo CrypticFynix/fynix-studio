@@ -1,4 +1,5 @@
 import { frameFromFace, placeUv, projectUv, type Uv } from './drawPlane.ts'
+import { replaceFaceMaterials } from './faceMaterials.ts'
 import type { EditableMesh, Vec3 } from './types.ts'
 
 const WELD = 1e-5
@@ -107,11 +108,13 @@ export function imprintFace(mesh: EditableMesh, faceIndex: number, polylines: Ve
   faces.splice(faceIndex, 0, ...replacement)
   holes.splice(faceIndex, 0, ...replacementHoles)
   const wires = [...(mesh.wires?.map((wire) => [...wire]) ?? []), ...wireChains]
+  const faceMaterials = replaceFaceMaterials(mesh, faceIndex, replacement.length)
   const next: EditableMesh = {
     positions,
     faces,
     holes,
     wires: wires.length > 0 ? wires : undefined,
+    ...(faceMaterials ? { faceMaterials } : {}),
     edited: true,
   }
   const resolved = built.splits.map((split) => ({ ...split, meshIndex: built.points[split.pointId].meshIndex! }))

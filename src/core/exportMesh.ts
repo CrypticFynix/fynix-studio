@@ -1,38 +1,79 @@
 import * as THREE from 'three'
 import { buildGeometry } from './geometry.ts'
+import { faceTriangleCorners } from './mesh.ts'
 import { buildThreeTree, disposeThreeTree } from './sceneMesh.ts'
-import { eulerFromDegrees } from './spatial.ts'
-import type { MaterialProps, SceneObject, SceneState } from './types.ts'
+import { eulerFromDegrees, worldMatrix } from './spatial.ts'
+import type { MaterialProps, SceneObject, SceneState, Vec3 } from './types.ts'
 
 export function sceneToObj(scene: SceneState): string {
-  const root = buildThreeTree(scene)
-  root.updateMatrixWorld(true)
-  const lines = ['# Fynix Studio 0.1', '# units: meters']
+  const { obj } = sceneToObjWithMtl(scene)
+  return obj
+}
+
+export function sceneToMtl(scene: SceneState): string {
+  return sceneToObjWithMtl(scene).mtl
+}
+
+function sceneToObjWithMtl(scene: SceneState): { obj: string; mtl: string } {
+  const lines = ['# Fynix Studio', '# units: meters', 'mtllib fynix-studio.mtl']
+  const mtl: string[] = ['# Fynix Studio materials']
+  const names = new Map<string, string>()
   let offset = 0
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || !mesh.geometry) return
-    const geometry = mesh.geometry.clone()
-    geometry.applyMatrix4(mesh.matrixWorld)
-    const position = geometry.getAttribute('position')
-    const index = geometry.getIndex()
-    lines.push(`o ${safeName(mesh.name || 'mesh')}`)
-    for (let i = 0; i < position.count; i += 1) {
-      lines.push(`v ${fmt(position.getX(i))} ${fmt(position.getY(i))} ${fmt(position.getZ(i))}`)
+  const objects = Object.values(scene.objects).sort((a, b) => a.createdIndex - b.createdIndex)
+  for (const obj of objects) {
+    if (!obj.mesh || !obj.material) continue
+    const matrix = worldMatrix(scene, obj.id)
+    const positions: Vec3[] = []
+    const groups = new Map<string, number[]>()
+    obj.mesh.faces.forEach((_, faceIndex) => {
+      const material = obj.mesh?.faceMaterials?.[faceIndex] ?? obj.material!
+      const name = mtlName(names, mtl, material)
+      const corners = faceTriangleCorners(obj.mesh!, faceIndex)
+      const indices = groups.get(name) ?? []
+      for (const [a, b, c] of corners) {
+        for (const point of [a, b, c]) {
+          const world = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(matrix)
+          indices.push(positions.length)
+          positions.push({ x: world.x, y: world.y, z: world.z })
+        }
+      }
+      groups.set(name, indices)
+    })
+    if (positions.length === 0) continue
+    lines.push(`o ${safeName(obj.name)}`)
+    for (const point of positions) lines.push(`v ${fmt(point.x)} ${fmt(point.y)} ${fmt(point.z)}`)
+    for (const [name, indices] of groups) {
+      lines.push(`usemtl ${name}`)
+      for (let index = 0; index < indices.length; index += 3) {
+        const a = indices[index] + 1 + offset
+        const b = indices[index + 1] + 1 + offset
+        const c = indices[index + 2] + 1 + offset
+        lines.push(`f ${a} ${b} ${c}`)
+      }
     }
-    const face = (a: number, b: number, c: number) => {
-      lines.push(`f ${a + 1 + offset} ${b + 1 + offset} ${c + 1 + offset}`)
-    }
-    if (index) {
-      for (let i = 0; i < index.count; i += 3) face(index.getX(i), index.getX(i + 1), index.getX(i + 2))
-    } else {
-      for (let i = 0; i < position.count; i += 3) face(i, i + 1, i + 2)
-    }
-    offset += position.count
-    geometry.dispose()
-  })
-  disposeThreeTree(root)
-  return `${lines.join('\n')}\n`
+    offset += positions.length
+  }
+  return { obj: `${lines.join('\n')}\n`, mtl: `${mtl.join('\n')}\n` }
+}
+
+function mtlName(names: Map<string, string>, lines: string[], material: MaterialProps) {
+  const key = JSON.stringify({ color: material.color, roughness: material.roughness, metalness: material.metalness, opacity: material.opacity })
+  const existing = names.get(key)
+  if (existing) return existing
+  const name = `mat_${names.size}`
+  names.set(key, name)
+  const kd = hexToRgb(material.color)
+  lines.push(`newmtl ${name}`)
+  lines.push(`Kd ${fmt(kd[0])} ${fmt(kd[1])} ${fmt(kd[2])}`)
+  lines.push(`Ns ${fmt((1 - material.roughness) * 100)}`)
+  lines.push(`d ${fmt(material.opacity)}`)
+  if (material.maps?.albedo) lines.push(`map_Kd ${safeName(material.maps.albedo.name)}`)
+  return name
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const value = Number.parseInt(hex.replace('#', ''), 16)
+  return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255]
 }
 
 export function sceneToStl(scene: SceneState): string {

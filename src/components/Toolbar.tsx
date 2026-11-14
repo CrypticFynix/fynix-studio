@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   Box,
+  Ruler,
   Circle,
   Cone,
   Copy,
@@ -18,7 +19,7 @@ import {
   Undo2,
   Boxes,
 } from 'lucide-react'
-import { useRef, type ReactElement } from 'react'
+import { useRef, useSyncExternalStore, type ReactElement } from 'react'
 import type { PrimitiveType } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { GRID_SIZE_PRESETS } from '../core/gridLayout.ts'
@@ -26,6 +27,8 @@ import { formatChord } from '../core/keymap.ts'
 import { writeGridSize } from '../lib/gridPrefs.ts'
 import { browserStorage } from '../lib/aiStudioPrefs.ts'
 import { useKeymap } from '../lib/keybindings.ts'
+import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
+import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { engine } from '../studio.ts'
 import { MenuBar } from './MenuBar.tsx'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
@@ -60,6 +63,8 @@ export function Toolbar({
 }) {
   const snap = useEngine()
   const keymap = useKeymap()
+  const scaling = useSyncExternalStore(subscribeScale, isScaling)
+  const constraining = useSyncExternalStore(subscribeConstraint, () => constraintState().phase !== 'idle')
   const fileRef = useRef<HTMLInputElement>(null)
   const mode = snap.view.transformMode
 
@@ -77,7 +82,7 @@ export function Toolbar({
         </svg>
         <div className="leading-tight">
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.11</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.12</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -121,8 +126,13 @@ export function Toolbar({
             </Button>
           </IconTip>
           <IconTip label={`Scale (${formatChord(keymap.scale)})`}>
-            <Button variant={mode === 'scale' ? 'secondary' : 'ghost'} size="icon" aria-label={`Scale (${formatChord(keymap.scale)})`} aria-pressed={mode === 'scale'} onClick={() => engine.execute('begin_scale', {}, { source: 'human' })}>
+            <Button variant={scaling ? 'secondary' : 'ghost'} size="icon" aria-label={`Scale (${formatChord(keymap.scale)}). Click again or press Escape to exit.`} aria-pressed={scaling} className={scaling ? 'bg-[#8ee0c6] text-[#10241c] hover:bg-[#8ee0c6]' : ''} onClick={() => engine.execute('begin_scale', {}, { source: 'human' })}>
               <ScaleToolIcon />
+            </Button>
+          </IconTip>
+          <IconTip label={`Constraint (${formatChord(keymap.constrain)})`}>
+            <Button variant={constraining ? 'secondary' : 'ghost'} size="icon" aria-label={`Constraint (${formatChord(keymap.constrain)}). Click again or press Escape to exit.`} aria-pressed={constraining} className={constraining ? 'bg-[#f2d7a4] text-[#1a140c] hover:bg-[#f2d7a4]' : ''} onClick={() => engine.execute('begin_constraint', {}, { source: 'human' })}>
+              <Ruler />
             </Button>
           </IconTip>
         </div>

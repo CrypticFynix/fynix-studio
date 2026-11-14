@@ -4,20 +4,23 @@ import { DRAW_COMMANDS } from './drawCommands.ts'
 import { enterDrawMode } from './drawSession.ts'
 import { listedSubSelections, replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
-import { sceneToGltf, sceneToObj, sceneToStl } from './exportMesh.ts'
+import { sceneToGltf, sceneToMtl, sceneToObj, sceneToStl } from './exportMesh.ts'
 import { buildEditableMesh, collectSelectionVertices, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
 import { deleteSubElements, meshIsEmpty } from './meshEdit.ts'
 import { finalizeEditedMesh } from './meshCommit.ts'
 import { applyConstraint, measureConstraint, type ConstraintTarget } from './constraint.ts'
-import { armConstraint } from '../lib/constraintSession.ts'
-import { armScale } from '../lib/scaleSession.ts'
+import { armConstraint, cancelConstraint, constraintState } from '../lib/constraintSession.ts'
+import { armScale, cancelScale, isScaling } from '../lib/scaleSession.ts'
 import { planarNormal, scalePoint, type ScaleMode } from './scaleSelection.ts'
 import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, GEOMETRY_FIELDS, PRIMITIVE_TYPES } from './geometry.ts'
 import { isAncestor, subtreeIds, topmost } from './graph.ts'
 import { claimId, isValidId, prettyName, resolveObject, slug, takeAutoId } from './ids.ts'
+import { cloneMaterial } from './faceMaterials.ts'
 import { patchMaterial, PRESET_NAMES, resolveMaterial } from './materials.ts'
+import { applyStoredPivot, pivotOf, pivotParentDelta } from './pivot.ts'
 import { presetCommands } from './presets.ts'
+import type { EditableMesh } from './types.ts'
 import {
   asRecord,
   mergeVec,
@@ -382,30 +385,103 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
     const obj = state.scene.objects[id]
     assertEditable(obj, 'edit its geometry')
     if (!obj.geometry) fail(`${obj.name} has no geometry.`)
+    const previousFaces = obj.mesh?.faceMaterials
     obj.geometry = applyGeometryPatch(obj.geometry, patch)
-    obj.mesh = buildEditableMesh(obj.geometry)
+    const rebuilt = applyStoredPivot(buildEditableMesh(obj.geometry), obj.pivot)
+    if (previousFaces && previousFaces.length === rebuilt.faces.length) {
+      rebuilt.faceMaterials = previousFaces.map((item) => (item ? cloneMaterial(item) : null))
+    }
+    obj.mesh = rebuilt
     if (state.scene.subSelection?.objectId === id) replaceSubSelection(state.scene, null)
   }
   return { data: { ids }, label: 'Edit geometry' }
 }
 
 function setMaterial(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const faceList = readFaceList(args.faces)
+  const patch = { ...args }
+  delete patch.id
+  delete patch.ids
+  delete patch.target
+  delete patch.faces
+  if (faceList) {
+    const id = targetIds(state.scene, args)[0]
+    if (!id) fail('Name the object whose faces should be painted.')
+    const obj = lookupMesh(state, id, true)
+    if (!obj.material || !obj.mesh) fail(`${obj.name} has no material.`)
+    for (const index of faceList) {
+      if (!obj.mesh.faces[index]) fail(`Face #${index} does not exist on ${obj.name}.`)
+    }
+    const materials = obj.mesh.faces.map((_, index) => (obj.mesh?.faceMaterials?.[index] ? cloneMaterial(obj.mesh.faceMaterials[index]!) : null))
+    for (const index of faceList) {
+      materials[index] = patchMaterial(materials[index] ?? obj.material, patch)
+    }
+    obj.mesh.faceMaterials = materials.some((item) => item != null) ? materials : undefined
+    return { data: { id: obj.id, faces: faceList }, label: `Paint ${faceList.length} face${faceList.length === 1 ? '' : 's'}` }
+  }
   const ids = meshTargets(state.scene, targetIds(state.scene, args)).filter((id) => {
     const obj = state.scene.objects[id]
     return obj && !obj.locked
   })
   if (ids.length === 0) fail('No editable mesh to paint. Unlock a mesh or select one.')
-  const patch = { ...args }
-  delete patch.id
-  delete patch.ids
-  delete patch.target
   for (const id of ids) {
     const obj = state.scene.objects[id]
     if (!obj.material) continue
     obj.material = patchMaterial(obj.material, patch)
+    if (obj.mesh?.faceMaterials) delete obj.mesh.faceMaterials
   }
   const label = typeof args.preset === 'string' ? `Paint ${args.preset}` : 'Edit material'
   return { data: { ids }, label }
+}
+
+function readFaceList(value: unknown): number[] | null {
+  if (value == null) return null
+  if (!Array.isArray(value) || value.length === 0) fail('faces must be a list of face indices.')
+  return value.map((entry, index) => {
+    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0) fail(`faces[${index}] must be a face index.`)
+    return entry
+  })
+}
+
+function setRotationPoint(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const ids = meshTargets(state.scene, targetIds(state.scene, args))
+  if (ids.length === 0) fail('Select a mesh to move its rotation point.')
+  const reset = args.reset === true || args.reset === 'all'
+  const resetAxis = args.reset === 'x' || args.reset === 'y' || args.reset === 'z' ? args.reset : null
+  for (const id of ids) {
+    const obj = state.scene.objects[id]
+    assertEditable(obj, 'move its rotation point')
+    if (!obj.mesh) fail(`${obj.name} has no mesh.`)
+    const current = pivotOf(obj.pivot)
+    const next = { ...current }
+    if (reset) next.x = next.y = next.z = 0
+    if (resetAxis) next[resetAxis] = 0
+    if (args.x != null && !reset && resetAxis !== 'x') next.x = readNumber(args.x, 'x')
+    if (args.y != null && !reset && resetAxis !== 'y') next.y = readNumber(args.y, 'y')
+    if (args.z != null && !reset && resetAxis !== 'z') next.z = readNumber(args.z, 'z')
+    const delta = { x: next.x - current.x, y: next.y - current.y, z: next.z - current.z }
+    if (Math.hypot(delta.x, delta.y, delta.z) < 1e-8) continue
+    obj.mesh = shiftMeshPositions(obj.mesh, { x: -delta.x, y: -delta.y, z: -delta.z })
+    const parentDelta = pivotParentDelta(obj.transform, delta)
+    obj.transform.position = {
+      x: obj.transform.position.x + parentDelta.x,
+      y: obj.transform.position.y + parentDelta.y,
+      z: obj.transform.position.z + parentDelta.z,
+    }
+    obj.pivot = Math.hypot(next.x, next.y, next.z) < 1e-8 ? undefined : next
+  }
+  return { data: { ids }, label: 'Rotation point' }
+}
+
+function shiftMeshPositions(mesh: EditableMesh, delta: { x: number; y: number; z: number }) {
+  return {
+    ...mesh,
+    positions: mesh.positions.map((position) => ({
+      x: position.x + delta.x,
+      y: position.y + delta.y,
+      z: position.z + delta.z,
+    })),
+  }
 }
 
 function groupObjects(state: AppState, args: Record<string, unknown>): HandlerResult {
@@ -745,6 +821,10 @@ function readConstraintTarget(value: unknown, label: string): ConstraintTarget {
 }
 
 function beginConstraintCommand(state: AppState): HandlerResult {
+  if (constraintState().phase !== 'idle') {
+    cancelConstraint()
+    return { label: 'Exit constraint', data: { active: false } }
+  }
   const subs = listedSubSelections(state.scene)
   if (subs.length >= 2) {
     const first = { objectId: subs[subs.length - 2].objectId, kind: subs[subs.length - 2].kind, index: subs[subs.length - 2].index }
@@ -766,6 +846,10 @@ function beginConstraintCommand(state: AppState): HandlerResult {
 }
 
 function beginScaleCommand(state: AppState): HandlerResult {
+  if (isScaling()) {
+    cancelScale()
+    return { label: 'Exit scale', data: { active: false } }
+  }
   state.view.transformMode = 'scale'
   const editable = state.view.editorMode === 'edit'
     ? listedSubSelections(state.scene).length > 0
@@ -1072,12 +1156,13 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'set_material',
     undoable: true,
-    description: `Edit PBR material. preset replaces the look (${PRESET_NAMES.join(', ')}); explicit color, roughness, metalness, opacity, wireframe, emissive, and emissiveIntensity override the preset. Groups paint their mesh descendants. Defaults to the selection.`,
+    description: `Edit PBR material. preset replaces the look (${PRESET_NAMES.join(', ')}); explicit color, roughness, metalness, opacity, wireframe, emissive, and emissiveIntensity override the preset. Pass faces to paint those faces only; otherwise the whole object is painted and face overrides are cleared. maps accepts albedo, normal, roughness, metalness, ao, and height images as data URLs, or null to remove a map. uv sets repeat, offsetU, offsetV, and rotation. Groups paint their mesh descendants. Defaults to the selection.`,
     inputSchema: {
       type: 'object',
       properties: {
         id: idSchema,
         ids: { type: 'array', items: { type: 'string' } },
+        faces: { type: 'array', items: { type: 'integer' } },
         preset: { type: 'string', enum: PRESET_NAMES },
         color: { type: 'string' },
         roughness: { type: 'number', minimum: 0, maximum: 1 },
@@ -1086,9 +1171,31 @@ export const COMMANDS: CommandDef[] = [
         wireframe: { type: 'boolean' },
         emissive: { type: 'string' },
         emissiveIntensity: { type: 'number' },
+        normalScale: { type: 'number' },
+        aoIntensity: { type: 'number' },
+        bumpScale: { type: 'number' },
+        uv: { type: 'object' },
+        maps: { type: 'object' },
       },
     },
     run: setMaterial,
+  },
+  {
+    name: 'set_rotation_point',
+    undoable: true,
+    description: 'Move the point an object rotates and scales around, without moving its geometry. x, y, and z are a local offset from the geometry center. The default is 0, 0, 0. Pass reset true, or reset "x", "y", or "z", to put that axis back at the center.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        ids: { type: 'array', items: { type: 'string' } },
+        x: { type: 'number' },
+        y: { type: 'number' },
+        z: { type: 'number' },
+        reset: { type: 'string' },
+      },
+    },
+    run: setRotationPoint,
   },
   {
     name: 'group_objects',
@@ -1197,7 +1304,7 @@ export const COMMANDS: CommandDef[] = [
     undoable: false,
     description: 'Bake the scene to Wavefront OBJ text with world-space vertices. data.text is the file contents.',
     inputSchema: { type: 'object', properties: {} },
-    run: (state) => ({ data: { filename: 'fynix-studio.obj', mime: 'text/plain', text: sceneToObj(state.scene) }, label: 'Export OBJ' }),
+    run: (state) => ({ data: { filename: 'fynix-studio.obj', mime: 'text/plain', text: sceneToObj(state.scene), mtl: sceneToMtl(state.scene) }, label: 'Export OBJ' }),
   },
   {
     name: 'export_stl',

@@ -1,3 +1,4 @@
+import { cloneFaceMaterials, takeFaceMaterials } from './faceMaterials.ts'
 import { meshEdges } from './mesh.ts'
 import type { EditableMesh, SubElementKind, Vec3 } from './types.ts'
 
@@ -20,16 +21,19 @@ export function deleteSubElements(mesh: EditableMesh, kind: SubElementKind, indi
 export function planarizeMesh(mesh: EditableMesh): EditableMesh {
   const faces: number[][] = []
   const holes: Array<number[][] | undefined> = []
+  const sources: number[] = []
   mesh.faces.forEach((face, index) => {
     const pieces = splitNonPlanar(mesh.positions, face)
     const faceHoles = (mesh.holes?.[index] ?? []).map((loop) => [...loop])
     for (const piece of pieces) {
       faces.push(piece)
+      sources.push(index)
       const owned = faceHoles.filter((hole) => loopContains(mesh.positions, piece, hole))
       holes.push(owned.length ? owned : undefined)
     }
   })
-  return { positions: mesh.positions, faces, holes, wires: mesh.wires, edited: true }
+  const faceMaterials = takeFaceMaterials(mesh, sources)
+  return { positions: mesh.positions, faces, holes, wires: mesh.wires, ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 const CREASE_RADIANS = (0.5 * Math.PI) / 180
@@ -173,22 +177,27 @@ function withoutFaces(mesh: EditableMesh, faceIndices: number[]): EditableMesh {
   const drop = new Set(faceIndices)
   const faces: number[][] = []
   const holes: Array<number[][] | undefined> = []
+  const sources: number[] = []
   mesh.faces.forEach((face, index) => {
     if (drop.has(index)) return
     faces.push([...face])
+    sources.push(index)
     holes.push(mesh.holes?.[index]?.map((loop) => [...loop]))
   })
-  return { positions: copyPositions(mesh), faces, holes, wires: copyWires(mesh), edited: true }
+  const faceMaterials = takeFaceMaterials(mesh, sources)
+  return { positions: copyPositions(mesh), faces, holes, wires: copyWires(mesh), ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 function withoutVertices(mesh: EditableMesh, vertexIndices: number[]): EditableMesh {
   const drop = new Set(vertexIndices)
   const faces: number[][] = []
   const holes: Array<number[][] | undefined> = []
+  const sources: number[] = []
   mesh.faces.forEach((face, index) => {
     const loop = cleanLoop(face.filter((vertex) => !drop.has(vertex)))
     if (loop.length < 3) return
     faces.push(loop)
+    sources.push(index)
     const kept = (mesh.holes?.[index] ?? [])
       .map((hole) => cleanLoop(hole.filter((vertex) => !drop.has(vertex))))
       .filter((hole) => hole.length >= 3)
@@ -197,7 +206,8 @@ function withoutVertices(mesh: EditableMesh, vertexIndices: number[]): EditableM
   const wires = (mesh.wires ?? [])
     .map((wire) => wire.filter((vertex) => !drop.has(vertex)))
     .filter((wire) => wire.length >= 2)
-  return { positions: copyPositions(mesh), faces, holes, wires, edited: true }
+  const faceMaterials = takeFaceMaterials(mesh, sources)
+  return { positions: copyPositions(mesh), faces, holes, wires, ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 function withoutEdges(mesh: EditableMesh, edgeIndices: number[]): EditableMesh {
@@ -206,7 +216,15 @@ function withoutEdges(mesh: EditableMesh, edgeIndices: number[]): EditableMesh {
     .map((index) => edges[index])
     .filter((edge) => edge)
     .map((edge) => ({ a: edge.a, b: edge.b }))
-  let current: EditableMesh = { positions: copyPositions(mesh), faces: mesh.faces.map((face) => [...face]), holes: copyHoles(mesh), wires: copyWires(mesh), edited: true }
+  const faceMaterials = cloneFaceMaterials(mesh)
+  let current: EditableMesh = {
+    positions: copyPositions(mesh),
+    faces: mesh.faces.map((face) => [...face]),
+    holes: copyHoles(mesh),
+    wires: copyWires(mesh),
+    ...(faceMaterials ? { faceMaterials } : {}),
+    edited: true,
+  }
   for (const pair of pairs) current = removeEdgePair(current, pair.a, pair.b)
   return current
 }
@@ -232,9 +250,11 @@ function mergeFaces(mesh: EditableMesh, faceA: number, faceB: number, a: number,
   if (!merged || merged.length < 3) return null
   const faces: number[][] = []
   const holes: Array<number[][] | undefined> = []
+  const sources: number[] = []
   mesh.faces.forEach((face, index) => {
     if (index === faceA || index === faceB) return
     faces.push([...face])
+    sources.push(index)
     holes.push(mesh.holes?.[index]?.map((loop) => [...loop]))
   })
   const keptHoles = [faceA, faceB].flatMap((index) =>
@@ -242,7 +262,13 @@ function mergeFaces(mesh: EditableMesh, faceA: number, faceB: number, a: number,
   )
   faces.push(merged)
   holes.push(keptHoles.length ? keptHoles : undefined)
-  return { positions: copyPositions(mesh), faces, holes, wires: copyWires(mesh), edited: true }
+  const inherited = mesh.faceMaterials?.[faceA] ?? mesh.faceMaterials?.[faceB] ?? null
+  const kept = mesh.faceMaterials && mesh.faceMaterials.length === mesh.faces.length
+    ? sources.map((index) => (mesh.faceMaterials?.[index] ? structuredClone(mesh.faceMaterials[index]) : null))
+    : null
+  const faceMaterials = kept || inherited ? [...(kept ?? sources.map(() => null)), inherited ? structuredClone(inherited) : null] : undefined
+  const stored = faceMaterials?.some((item) => item != null) ? faceMaterials : undefined
+  return { positions: copyPositions(mesh), faces, holes, wires: copyWires(mesh), ...(stored ? { faceMaterials: stored } : {}), edited: true }
 }
 
 function spliceLoops(loopA: number[], loopB: number[], a: number, b: number): number[] | null {
@@ -271,15 +297,18 @@ function collapseEdge(mesh: EditableMesh, keep: number, drop: number): EditableM
   const remap = (vertex: number) => (vertex === drop ? keep : vertex)
   const faces: number[][] = []
   const holes: Array<number[][] | undefined> = []
+  const sources: number[] = []
   mesh.faces.forEach((face, index) => {
     const loop = cleanLoop(face.map(remap))
     if (loop.length < 3) return
     faces.push(loop)
+    sources.push(index)
     const kept = (mesh.holes?.[index] ?? []).map((hole) => cleanLoop(hole.map(remap))).filter((hole) => hole.length >= 3)
     holes.push(kept.length ? kept : undefined)
   })
   const wires = (mesh.wires ?? []).map((wire) => wire.map(remap)).filter((wire) => wire.length >= 2)
-  return { positions: copyPositions(mesh), faces, holes, wires, edited: true }
+  const faceMaterials = takeFaceMaterials(mesh, sources)
+  return { positions: copyPositions(mesh), faces, holes, wires, ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 function stripWireSegment(mesh: EditableMesh, a: number, b: number): EditableMesh {
@@ -312,13 +341,21 @@ function compact(mesh: EditableMesh): EditableMesh {
     positions.push({ ...position })
   })
   const remap = (loop: number[]) => loop.map((index) => map.get(index)).filter((index): index is number => index != null)
-  const faces = mesh.faces.map(remap).filter((face) => face.length >= 3)
+  const faces: number[][] = []
+  const sources: number[] = []
+  mesh.faces.forEach((face, index) => {
+    const loop = remap(face)
+    if (loop.length < 3) return
+    faces.push(loop)
+    sources.push(index)
+  })
   const holes = mesh.holes?.map((entry) => {
     const kept = (entry ?? []).map(remap).filter((hole) => hole.length >= 3)
     return kept.length ? kept : undefined
   })
   const wires = (mesh.wires ?? []).map(remap).filter((wire) => wire.length >= 2)
-  return { positions, faces, holes, wires, edited: true }
+  const faceMaterials = takeFaceMaterials(mesh, sources)
+  return { positions, faces, holes, wires, ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 function copyPositions(mesh: EditableMesh) {

@@ -66,6 +66,28 @@ export type GeometryParams =
   | PlaneParams
   | PyramidParams
 
+export type ImageMap = {
+  name: string
+  mime: string
+  dataUrl: string
+}
+
+export type MaterialMapSet = {
+  albedo?: ImageMap
+  normal?: ImageMap
+  roughness?: ImageMap
+  metalness?: ImageMap
+  ao?: ImageMap
+  height?: ImageMap
+}
+
+export type MaterialUv = {
+  repeat: number
+  offsetU: number
+  offsetV: number
+  rotation: number
+}
+
 export type MaterialProps = {
   color: string
   roughness: number
@@ -74,6 +96,11 @@ export type MaterialProps = {
   wireframe: boolean
   emissive: string
   emissiveIntensity: number
+  normalScale?: number
+  aoIntensity?: number
+  bumpScale?: number
+  uv?: MaterialUv
+  maps?: MaterialMapSet
 }
 
 export type Transform = {
@@ -89,6 +116,8 @@ export type EditableMesh = {
   holes?: Array<number[][] | undefined>
   /** Open polylines stored as vertex chains. They are not closed and have no face. */
   wires?: number[][]
+  /** Per-face overrides aligned with `faces`. Null inherits the object material. */
+  faceMaterials?: Array<MaterialProps | null>
   edited: boolean
 }
 
@@ -112,6 +141,8 @@ export type SceneObject = {
   geometry?: GeometryParams
   material?: MaterialProps
   mesh?: EditableMesh
+  /** Local offset from the geometry center. The object rotates and scales around this point. */
+  pivot?: Vec3
   createdIndex: number
 }
 
@@ -282,7 +313,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.11'
+  version: '0.7.12'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]

@@ -1,5 +1,7 @@
 import { fail } from './errors.ts'
-import type { MaterialProps } from './types.ts'
+import type { ImageMap, MaterialMapSet, MaterialProps, MaterialUv } from './types.ts'
+
+const MAP_SLOTS = ['albedo', 'normal', 'roughness', 'metalness', 'ao', 'height'] as const
 
 export const MATERIAL_PRESETS: Record<string, MaterialProps> = {
   clay: { color: '#d7d0c4', roughness: 0.74, metalness: 0.04, opacity: 1, wireframe: false, emissive: '#000000', emissiveIntensity: 0 },
@@ -68,21 +70,99 @@ export function resolveMaterial(input?: Record<string, unknown> | null): Materia
     if (input.emissiveIntensity < 0 || input.emissiveIntensity > 10) fail('Emissive intensity must be between 0 and 10.')
     base.emissiveIntensity = input.emissiveIntensity
   }
+  if (input.normalScale != null) base.normalScale = clampRange(input.normalScale, 0, 4, 'Normal strength')
+  if (input.aoIntensity != null) base.aoIntensity = clampRange(input.aoIntensity, 0, 2, 'AO intensity')
+  if (input.bumpScale != null) base.bumpScale = clampRange(input.bumpScale, 0, 2, 'Height strength')
+  if (input.uv != null) base.uv = parseUv(input.uv)
+  if (input.maps != null) {
+    const maps = parseMaps(input.maps)
+    if (maps) base.maps = maps
+  }
   return base
 }
 
 export function patchMaterial(current: MaterialProps, input: Record<string, unknown>): MaterialProps {
+  const maps = 'maps' in input ? mergeMaps(current.maps, input.maps) : current.maps
   if (typeof input.preset === 'string') {
     const preset = resolveMaterial({ preset: input.preset })
     const rest: Record<string, unknown> = { ...input }
     delete rest.preset
-    return resolveMaterial({ ...preset, ...rest })
+    delete rest.maps
+    const next = resolveMaterial({
+      ...preset,
+      ...rest,
+      uv: input.uv ?? current.uv,
+      normalScale: input.normalScale ?? current.normalScale,
+      aoIntensity: input.aoIntensity ?? current.aoIntensity,
+      bumpScale: input.bumpScale ?? current.bumpScale,
+    })
+    if (maps) next.maps = maps
+    else delete next.maps
+    return next
   }
-  return resolveMaterial({ ...current, ...input })
+  const rest: Record<string, unknown> = { ...current, ...input }
+  delete rest.maps
+  const next = resolveMaterial(rest)
+  if (maps) next.maps = maps
+  else delete next.maps
+  return next
 }
 
 function clampUnit(value: unknown, label: string): number {
+  return clampRange(value, 0, 1, label)
+}
+
+function clampRange(value: unknown, min: number, max: number, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) fail(`${label} must be a finite number.`)
-  if (value < 0 || value > 1) fail(`${label} must be between 0 and 1.`)
+  if (value < min || value > max) fail(`${label} must be between ${min} and ${max}.`)
   return value
+}
+
+export function parseImageMap(value: unknown): ImageMap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('A texture map needs a name and an image.')
+  const record = value as Record<string, unknown>
+  const name = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : 'image'
+  const mime = typeof record.mime === 'string' ? record.mime : ''
+  const dataUrl = typeof record.dataUrl === 'string' ? record.dataUrl : ''
+  if (!/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=\s]+$/i.test(dataUrl)) {
+    fail('Texture images must be a PNG, JPEG, or WebP data URL.')
+  }
+  if (dataUrl.length > 8_000_000) fail('That texture is too large. Use an image under about 6 MB.')
+  return { name, mime: mime || dataUrl.slice(5, dataUrl.indexOf(';')), dataUrl }
+}
+
+function parseUv(value: unknown): MaterialUv {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('UV settings must be an object.')
+  const record = value as Record<string, unknown>
+  return {
+    repeat: record.repeat == null ? 1 : clampRange(record.repeat, 0.01, 64, 'Tiling'),
+    offsetU: record.offsetU == null ? 0 : clampRange(record.offsetU, -8, 8, 'Offset U'),
+    offsetV: record.offsetV == null ? 0 : clampRange(record.offsetV, -8, 8, 'Offset V'),
+    rotation: record.rotation == null ? 0 : clampRange(record.rotation, -360, 360, 'UV rotation'),
+  }
+}
+
+function parseMaps(value: unknown): MaterialMapSet | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('Texture maps must be an object.')
+  const record = value as Record<string, unknown>
+  const maps: MaterialMapSet = {}
+  for (const slot of MAP_SLOTS) {
+    if (record[slot] == null) continue
+    maps[slot] = parseImageMap(record[slot])
+  }
+  return Object.keys(maps).length > 0 ? maps : undefined
+}
+
+/** Merge a map patch. A null slot removes that map. */
+export function mergeMaps(current: MaterialMapSet | undefined, patch: unknown): MaterialMapSet | undefined {
+  if (patch == null) return current
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail('Texture maps must be an object.')
+  const next: MaterialMapSet = { ...(current ?? {}) }
+  const record = patch as Record<string, unknown>
+  for (const slot of MAP_SLOTS) {
+    if (!(slot in record)) continue
+    if (record[slot] == null) delete next[slot]
+    else next[slot] = parseImageMap(record[slot])
+  }
+  return Object.keys(next).length > 0 ? next : undefined
 }

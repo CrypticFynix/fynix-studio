@@ -16,6 +16,7 @@ import {
   setConstraintPair,
   subscribeConstraint,
 } from '../lib/constraintSession.ts'
+import { clearConstraintPreview, previewConstraintDistance } from '../lib/constraintPreview.ts'
 import { getNode, setDragging } from '../lib/nodes.ts'
 import { pushLiveMesh, restoreLiveMesh } from '../lib/liveMesh.ts'
 import {
@@ -138,6 +139,9 @@ export function ConstraintPanel() {
   const current = useSyncExternalStore(subscribeConstraint, constraintState)
   const phase = current.phase
   const distance = current.distance
+  useEffect(() => {
+    if (phase === 'idle') clearConstraintPreview()
+  }, [phase])
   if (phase === 'idle') return null
   return (
     <form
@@ -149,6 +153,7 @@ export function ConstraintPanel() {
         const input = new FormData(event.currentTarget).get('distance')
         const value = Number(input)
         if (!(value > 0)) return
+        clearConstraintPreview()
         engine.execute('set_constraint_distance', { first: current.first, second: current.second, distance: value }, { source: 'human' })
         cancelConstraint()
       }}
@@ -160,9 +165,14 @@ export function ConstraintPanel() {
           autoFocus
           defaultValue={roundDistance(distance)}
           className="w-24 rounded bg-black/40 px-2 py-0.5 font-mono text-white outline-none"
+          onChange={(event) => {
+            const value = Number(event.currentTarget.value)
+            if (value > 0) previewConstraintDistance(value)
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault()
+              clearConstraintPreview()
               cancelConstraint()
             }
           }}

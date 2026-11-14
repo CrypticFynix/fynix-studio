@@ -1,5 +1,6 @@
 import earcut from 'earcut'
 import { frameFromFace, projectUv } from './drawPlane.ts'
+import { cloneFaceMaterials, extendFaceMaterials } from './faceMaterials.ts'
 import type { EditableMesh, GeometryParams, SubElementKind, Vec3 } from './types.ts'
 
 export type MeshEdge = {
@@ -168,7 +169,8 @@ export function extrudeFace(mesh: EditableMesh, faceIndex: number, distance: num
   }
   if (closeBase) pushFace(faces, holes, [...face].reverse())
   if (closeBase) orientClosedExtrusion(positions, faces, holes, faceIndex, mesh.faces.length)
-  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
+  const faceMaterials = extendFaceMaterials(mesh, faceIndex, faces.length, false)
+  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 /** A free sheet becomes a solid. Cap, base, and walls must point out of that solid for either pull direction. */
@@ -254,7 +256,8 @@ function extrudeThrough(mesh: EditableMesh, faceIndex: number, exit: ExtrusionEx
   }
   faces.splice(faceIndex, 1)
   holes.splice(faceIndex, 1)
-  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), edited: true }
+  const faceMaterials = extendFaceMaterials(mesh, faceIndex, faces.length, true)
+  return { positions, faces, holes, wires: mesh.wires?.map((wire) => [...wire]), ...(faceMaterials ? { faceMaterials } : {}), edited: true }
 }
 
 function weldPosition(positions: Vec3[], point: Vec3) {
@@ -353,6 +356,8 @@ export function transformSelection(
   target.faces = mesh.faces.map((face) => [...face])
   target.holes = mesh.holes?.map((entry) => entry?.map((loop) => [...loop]))
   target.wires = mesh.wires?.map((wire) => [...wire])
+  const faceMaterials = cloneFaceMaterials(mesh)
+  if (faceMaterials) target.faceMaterials = faceMaterials
   return target
 }
 
@@ -414,11 +419,13 @@ export function moveVertices(mesh: EditableMesh, updates: Array<{ index: number;
     if (!positions[update.index]) throw new Error(`Vertex #${update.index} does not exist.`)
     positions[update.index] = { ...update.position }
   }
+  const faceMaterials = cloneFaceMaterials(mesh)
   return {
     positions,
     faces: mesh.faces.map((face) => [...face]),
     holes: mesh.holes?.map((entry) => entry?.map((loop) => [...loop])),
     wires: mesh.wires?.map((wire) => [...wire]),
+    ...(faceMaterials ? { faceMaterials } : {}),
     edited: true,
   }
 }

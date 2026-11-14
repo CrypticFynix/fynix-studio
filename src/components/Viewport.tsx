@@ -5,6 +5,8 @@ import * as THREE from 'three'
 import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
 import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './GestureTools.tsx'
+import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
+import { Ruler } from 'lucide-react'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { markerUsesDepthTest, showCommittedDrawEdges, showSolidObjectEdges } from '../core/drawVisibility.ts'
 import { gridPoseAfterDrawExit, gridVisibility, shouldRestoreGrid } from '../core/studioGrid.ts'
@@ -20,7 +22,8 @@ import { formatExtrudeHud } from '../core/extrude.ts'
 import { buildGeometry } from '../core/geometry.ts'
 import { elementCenter, faceCenter, faceNormal, faceTriangleCorners, meshEdges, pickSubElement, selectionCentroid, transformSelectionInto } from '../core/mesh.ts'
 import { isAncestor } from '../core/graph.ts'
-import { geometryFromMesh } from '../core/sceneMesh.ts'
+import { createSurfaceMaterials, disposeSurfaceMaterials } from '../core/displayMaterial.ts'
+import { geometryFromMesh, materialSlotsOf } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
@@ -468,6 +471,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
   const [hovered, setHovered] = useState(false)
   const transformKey = canonical(object.transform)
   const meshKey = canonical(object.mesh ?? null)
+  const materialKey = canonical(object.material ?? null)
   const geometryKey = canonical(object.geometry ?? null)
   const geometry = useMemo(() => {
     if (object.mesh) return geometryFromMesh(object.mesh)
@@ -492,6 +496,15 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
     next.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     return next
   }, [meshKey, object.mesh])
+
+  useLayoutEffect(() => {
+    const mesh = meshRef.current
+    if (!mesh || !geometry || !object.material) return
+    const slots = materialSlotsOf(geometry)
+    const materials = createSurfaceMaterials(slots, object.material, snap.view.viewMode, selected, hovered)
+    mesh.material = materials.length > 1 ? materials : materials[0]
+    return () => disposeSurfaceMaterials(materials)
+  }, [geometry, materialKey, meshKey, object.material, selected, hovered, snap.view.viewMode])
 
   useEffect(() => () => geometry?.dispose(), [geometry])
   useEffect(() => () => wireGeometry?.dispose(), [wireGeometry])
@@ -642,37 +655,12 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
             setHovered(false)
             document.body.style.cursor = ''
           }}
-        >
-          {snap.view.viewMode === 'solid' ? (
-            <meshBasicMaterial
-              color={object.material.color}
-              opacity={object.material.opacity}
-              transparent={object.material.opacity < 0.999}
-              depthWrite={object.material.opacity > 0.95}
-              side={THREE.DoubleSide}
-              shadowSide={THREE.FrontSide}
-              polygonOffset
-              polygonOffsetFactor={1}
-              polygonOffsetUnits={1}
-            />
-          ) : (
-            <meshStandardMaterial
-              color={object.material.color}
-              roughness={object.material.roughness}
-              metalness={object.material.metalness}
-              opacity={object.material.opacity}
-              transparent={object.material.opacity < 0.999}
-              wireframe={object.material.wireframe}
-              emissive={object.material.emissive}
-              emissiveIntensity={object.material.emissiveIntensity + (selected ? 0.05 : 0) + (hovered ? 0.08 : 0)}
-              depthWrite={object.material.opacity > 0.95}
-              side={THREE.DoubleSide}
-              shadowSide={THREE.FrontSide}
-              polygonOffset
-              polygonOffsetFactor={1}
-              polygonOffsetUnits={1}
-            />
-          )}
+        />
+      )}
+      {selected && object.kind === 'mesh' && (
+        <mesh renderOrder={30} raycast={ignoreRaycast}>
+          <sphereGeometry args={[0.04, 16, 12]} />
+          <meshBasicMaterial color="#ffb25a" depthTest={false} transparent opacity={0.95} toneMapped={false} />
         </mesh>
       )}
       {structureEdges && (showCommittedDrawEdges(snap.view.editorMode) || snap.view.viewMode === 'wireframe' || showSolidObjectEdges(snap.view.editorMode, snap.view.viewMode)) && (
@@ -872,6 +860,7 @@ function SelectionBar() {
             </TooltipTrigger>
             <TooltipContent>Draw ({formatChord(keymap.drawMode)})</TooltipContent>
           </Tooltip>
+          <ConstraintToolButton />
         </div>
         {drawing && (
           <>
@@ -1012,6 +1001,28 @@ function ViewModeSwitch() {
         )
       })}
     </div>
+  )
+}
+
+function ConstraintToolButton() {
+  const keymap = useKeymap()
+  const active = useSyncExternalStore(subscribeConstraint, () => constraintState().phase !== 'idle')
+  const label = `Constraint (${formatChord(keymap.constrain)})`
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          aria-pressed={active}
+          className={`grid size-8 place-items-center rounded-full ${active ? 'bg-[#f2d7a4] text-[#1a140c]' : 'text-[#f2d7a4] hover:bg-white/10'}`}
+          onClick={() => engine.execute('begin_constraint', {}, { source: 'human' })}
+        >
+          <Ruler className="size-4" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{label}. Click again or press Escape to exit.</TooltipContent>
+    </Tooltip>
   )
 }
 

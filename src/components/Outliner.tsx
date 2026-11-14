@@ -4,7 +4,6 @@ import type { PrimitiveType, SceneObject } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { cn } from '../lib/utils.ts'
 import { engine } from '../studio.ts'
-import { Button } from './ui/button.tsx'
 import { Input } from './ui/input.tsx'
 import { ScrollArea } from './ui/scroll-area.tsx'
 
@@ -42,11 +41,6 @@ export function Outliner({ className }: { className?: string }) {
           <div className="text-[11px] text-muted-foreground">{count === 0 ? 'Empty stage' : `${count} objects`}</div>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-1 px-3 pb-2">
-        <Button variant="outline" size="sm" onClick={() => engine.execute('load_preset', { name: 'robot' }, { source: 'human' })}>Robot</Button>
-        <Button variant="outline" size="sm" onClick={() => engine.execute('load_preset', { name: 'cottage' }, { source: 'human' })}>Cottage</Button>
-        <Button variant="outline" size="sm" onClick={() => engine.execute('load_preset', { name: 'workshop' }, { source: 'human' })}>Workshop</Button>
-      </div>
       <div className="px-3 pb-2">
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by name or id" aria-label="Filter scene" />
       </div>
@@ -62,7 +56,7 @@ export function Outliner({ className }: { className?: string }) {
       >
         <div className="px-2 pb-4">
           {count === 0 && (
-            <p className="px-2 py-6 text-sm leading-relaxed text-muted-foreground">Nothing here yet. Add a primitive, or load Robot, Cottage, or Workshop.</p>
+            <p className="px-2 py-6 text-sm leading-relaxed text-muted-foreground">Nothing here yet.</p>
           )}
           {roots.map((object) => (
             <OutlinerRow

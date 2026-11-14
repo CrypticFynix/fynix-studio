@@ -158,13 +158,14 @@ function parseObject(entry: unknown, index: number): SceneObject {
   base.geometry = geometry
   base.material = resolveMaterial(materialInput as Record<string, unknown>)
   base.mesh = parseMesh(record.mesh, record.id) ?? buildEditableMesh(geometry)
+  if (isVec3(record.pivot)) base.pivot = { x: record.pivot.x, y: record.pivot.y, z: record.pivot.z }
   return base
 }
 
 function parseMesh(value: unknown, id: string) {
   if (value == null) return null
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`Mesh "${id}" has an invalid editable mesh.`)
-  const record = value as { positions?: unknown; faces?: unknown; edited?: unknown }
+  const record = value as { positions?: unknown; faces?: unknown; edited?: unknown; faceMaterials?: unknown }
   if (!Array.isArray(record.positions) || !Array.isArray(record.faces)) fail(`Mesh "${id}" is missing positions or faces.`)
   const positions = record.positions.map((point) => {
     if (!isVec3(point)) fail(`Mesh "${id}" has a bad vertex.`)
@@ -176,7 +177,18 @@ function parseMesh(value: unknown, id: string) {
     }
     return [...face]
   })
-  return { positions, faces, edited: record.edited === true }
+  const faceMaterials = parseFaceMaterials(record.faceMaterials, faces.length, id)
+  return { positions, faces, ...(faceMaterials ? { faceMaterials } : {}), edited: record.edited === true }
+}
+
+function parseFaceMaterials(value: unknown, faceCount: number, id: string) {
+  if (value == null) return undefined
+  if (!Array.isArray(value) || value.length !== faceCount) fail(`Mesh "${id}" face materials do not match its faces.`)
+  return value.map((entry) => {
+    if (entry == null) return null
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail(`Mesh "${id}" has a bad face material.`)
+    return resolveMaterial(entry as Record<string, unknown>)
+  })
 }
 
 function parseTransform(value: unknown, id: string): Transform {

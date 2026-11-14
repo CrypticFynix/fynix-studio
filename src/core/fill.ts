@@ -57,11 +57,15 @@ function addFace(mesh: EditableMesh, loop: number[]): EditableMesh {
   faces.push(loop)
   const holes = cloneHoles(mesh)
   if (holes) holes.push(undefined)
+  const faceMaterials = mesh.faceMaterials?.length === mesh.faces.length
+    ? [...mesh.faceMaterials.map((item) => (item ? structuredClone(item) : null)), null]
+    : undefined
   return {
     positions: mesh.positions.map((position) => ({ ...position })),
     faces,
     holes,
     wires: dropWireEdges(mesh.wires, loop),
+    ...(faceMaterials?.some((item) => item != null) ? { faceMaterials } : {}),
     edited: true,
   }
 }
