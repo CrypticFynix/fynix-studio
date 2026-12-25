@@ -34,6 +34,8 @@ import { cn, isTypingTarget } from './lib/utils.ts'
 import { engine } from './studio.ts'
 import { confirmActiveScale, onScaleKey } from './components/GestureTools.tsx'
 import { cancelConstraint } from './lib/constraintSession.ts'
+import { cancelModelTool } from './lib/modelToolSession.ts'
+import { applyActiveModelTool, nudgeModelTool } from './components/EditTools.tsx'
 import { cancelScale, isScaling } from './lib/scaleSession.ts'
 import { readGridSize } from './lib/gridPrefs.ts'
 
@@ -106,6 +108,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
+      if ((event.key === '+' || event.key === '=' || event.key === '-' || event.key === '_') && nudgeModelTool(event.key === '-' || event.key === '_' ? -1 : 1)) {
+        event.preventDefault()
+        return
+      }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && onScaleKey(event.key)) {
         event.preventDefault()
         return
@@ -170,6 +176,27 @@ export default function App() {
         engine.execute('begin_constraint', {}, { source: 'human' })
         return
       }
+      if (action === 'bevel' || action === 'chamfer' || action === 'loopCut' || action === 'inset' || action === 'knife' || action === 'subdivide' || action === 'merge') {
+        event.preventDefault()
+        const tool = action === 'loopCut' ? 'loopCut' : action
+        engine.execute('begin_model_tool', { tool }, { source: 'human' })
+        return
+      }
+      if (action === 'dissolve') {
+        event.preventDefault()
+        engine.execute('dissolve', {}, { source: 'human' })
+        return
+      }
+      if (action === 'bridge') {
+        event.preventDefault()
+        engine.execute('bridge', {}, { source: 'human' })
+        return
+      }
+      if (action === 'flipNormals') {
+        event.preventDefault()
+        engine.execute('flip_normals', {}, { source: 'human' })
+        return
+      }
       if (action === 'selectAuto' || action === 'selectVertex' || action === 'selectEdge' || action === 'selectFace') {
         const mode = { selectAuto: 'auto', selectVertex: 'vertex', selectEdge: 'edge', selectFace: 'face' }[action]
         engine.execute('set_selection_mode', { mode }, { source: 'human' })
@@ -195,6 +222,10 @@ export default function App() {
         return
       }
       if (action === 'finishStroke') {
+        if (applyActiveModelTool()) {
+          event.preventDefault()
+          return
+        }
         if (confirmActiveScale()) {
           event.preventDefault()
           return
@@ -207,6 +238,7 @@ export default function App() {
         return
       }
       if (action === 'cancel') {
+        if (cancelModelTool()) return
         if (cancelScale()) return
         if (cancelConstraint()) return
         if (abortExtrude()) return

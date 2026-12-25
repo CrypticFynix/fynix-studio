@@ -1,6 +1,19 @@
 import * as THREE from 'three'
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { DRAW_COMMANDS } from './drawCommands.ts'
+import { armModelTool, modelToolState } from '../lib/modelToolSession.ts'
+import {
+  bevelCommand,
+  bridgeCommand,
+  chamferCommand,
+  dissolveCommand,
+  flipCommand,
+  insetCommand,
+  knifeCommand,
+  loopCutCommand,
+  mergeCommand,
+  subdivideCommand,
+} from './modelCommands.ts'
 import { enterDrawMode } from './drawSession.ts'
 import { listedSubSelections, replaceSubSelection, toggleSubSelection } from './selection.ts'
 import { sceneToFbx } from './exportFbx.ts'
@@ -1556,6 +1569,90 @@ export const COMMANDS: CommandDef[] = [
       properties: { id: idSchema, faceIndex: { type: 'number' }, index: { type: 'number' }, distance: { type: 'number' } },
     },
     run: extrudeFaceCommand,
+  },
+  {
+    name: 'begin_model_tool',
+    undoable: false,
+    description: 'Start an Edit mode tool: bevel, chamfer, loopCut, inset, knife, subdivide, or merge. Calling it again with the same tool cancels. View state, not undone.',
+    inputSchema: { type: 'object', required: ['tool'], properties: { tool: { type: 'string' } } },
+    run: (_state, args) => {
+      const tool = args.tool
+      if (tool !== 'bevel' && tool !== 'chamfer' && tool !== 'loopCut' && tool !== 'inset' && tool !== 'knife' && tool !== 'subdivide' && tool !== 'merge') {
+        fail('Unknown model tool.')
+      }
+      armModelTool(tool)
+      return { label: modelToolState().tool ? `Start ${tool}` : `Exit ${tool}`, data: { tool: modelToolState().tool } }
+    },
+  },
+  {
+    name: 'bevel',
+    undoable: true,
+    description: 'Bevel selected edges, vertices, or the boundary edges of selected faces. width is meters. segments defaults to 3. profile 0 is flat and 1 is round. Example: {"kind":"edge","indices":[0],"width":0.1,"segments":3}.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } }, width: { type: 'number' }, segments: { type: 'number' }, profile: { type: 'number' } } },
+    run: bevelCommand,
+  },
+  {
+    name: 'chamfer',
+    undoable: true,
+    description: 'Chamfer selected edges or vertices with one flat segment. width is meters.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } }, width: { type: 'number' } } },
+    run: chamferCommand,
+  },
+  {
+    name: 'loop_cut',
+    undoable: true,
+    description: 'Cut a quad edge loop. edge is the starting edge index. cuts defaults to 1. slide is 0 to 1 along the ring and defaults to 0.5.',
+    inputSchema: { type: 'object', required: ['edge'], properties: { id: idSchema, edge: { type: 'number' }, cuts: { type: 'number' }, slide: { type: 'number' } } },
+    run: loopCutCommand,
+  },
+  {
+    name: 'inset_faces',
+    undoable: true,
+    description: 'Inset selected faces by thickness meters. Negative thickness outsets. depth pushes the inner face along its normal. individual defaults to true.',
+    inputSchema: { type: 'object', properties: { id: idSchema, faces: { type: 'array', items: { type: 'integer' } }, thickness: { type: 'number' }, depth: { type: 'number' }, individual: { type: 'boolean' } } },
+    run: insetCommand,
+  },
+  {
+    name: 'subdivide',
+    undoable: true,
+    description: 'Subdivide selected faces or edges. cuts defaults to 1.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } }, cuts: { type: 'number' } } },
+    run: subdivideCommand,
+  },
+  {
+    name: 'merge_vertices',
+    undoable: true,
+    description: 'Merge vertices. mode is center, first, last, or distance. threshold is used by distance.',
+    inputSchema: { type: 'object', properties: { id: idSchema, indices: { type: 'array', items: { type: 'integer' } }, mode: { type: 'string' }, threshold: { type: 'number' } } },
+    run: mergeCommand,
+  },
+  {
+    name: 'dissolve',
+    undoable: true,
+    description: 'Dissolve selected vertices, edges, or faces by merging neighbors where the result stays planar.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } } } },
+    run: dissolveCommand,
+  },
+  {
+    name: 'bridge',
+    undoable: true,
+    description: 'Bridge two selected faces or two selected edge loops with quads.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } } } },
+    run: bridgeCommand,
+  },
+  {
+    name: 'knife',
+    undoable: true,
+    description: 'Cut faces along a polyline of local-space points.',
+    inputSchema: { type: 'object', required: ['points'], properties: { id: idSchema, points: { type: 'array' } } },
+    run: knifeCommand,
+  },
+  {
+    name: 'flip_normals',
+    undoable: true,
+    description: 'Flip winding on selected faces, or on every face when none are selected.',
+    inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } } } },
+    run: flipCommand,
   },
   ...DRAW_COMMANDS,
 ]

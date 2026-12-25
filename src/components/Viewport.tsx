@@ -2,9 +2,10 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import * as THREE from 'three'
-import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, ExtrudeFaceIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
+import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, EditModeIcon, FaceModeIcon, FillFaceIcon, FreehandToolIcon, LineToolIcon, ObjectModeIcon, PolygonToolIcon, RectangleToolIcon, VertexModeIcon } from './ModeIcons.tsx'
 import { DrawLayer } from './DrawMode.tsx'
 import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './GestureTools.tsx'
+import { EditToolBar, ModelToolHud, ModelToolLayer } from './EditTools.tsx'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { Ruler } from 'lucide-react'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
@@ -172,11 +173,13 @@ export function Viewport() {
         <ScreenSubPicker />
         <ConstraintLayer />
         <ScaleLayer />
+        <ModelToolLayer />
         <ViewAxisBridge />
       </Canvas>
       <ExtrudeHud />
       <ConstraintPanel />
       <ScalePanel />
+      <ModelToolHud />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -947,25 +950,12 @@ function SelectionBar() {
               })}
             </div>
             <div className="h-6 w-px bg-white/20" aria-hidden />
-            <div className="flex items-center rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Extrude Face (E)"
-                    disabled={sub?.kind !== 'face'}
-                    className="grid size-8 place-items-center rounded-full text-[#f2d7a4] enabled:hover:bg-white/10 disabled:opacity-40"
-                    onClick={() => {
-                      if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
-                    }}
-                  >
-                    <ExtrudeFaceIcon className="size-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Extrude Face ({formatChord(keymap.extrude)})</TooltipContent>
-              </Tooltip>
-              <FillButton />
-            </div>
+            <EditToolBar
+              onExtrude={() => {
+                if (sub?.kind === 'face') requestModalExtrude(sub.objectId, sub.index)
+              }}
+              onFill={() => engine.execute('fill', {}, { source: 'human' })}
+            />
           </>
         )}
       </div>

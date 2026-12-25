@@ -24,6 +24,16 @@ export type ActionId =
   | 'preferences'
   | 'cancel'
   | 'constrain'
+  | 'bevel'
+  | 'chamfer'
+  | 'loopCut'
+  | 'inset'
+  | 'knife'
+  | 'subdivide'
+  | 'merge'
+  | 'dissolve'
+  | 'bridge'
+  | 'flipNormals'
 
 export type Chord = {
   key: string
@@ -69,6 +79,16 @@ export const ACTION_IDS: ActionId[] = [
   'preferences',
   'cancel',
   'constrain',
+  'bevel',
+  'chamfer',
+  'loopCut',
+  'inset',
+  'knife',
+  'subdivide',
+  'merge',
+  'dissolve',
+  'bridge',
+  'flipNormals',
 ]
 
 export const ACTION_LABELS: Record<ActionId, string> = {
@@ -97,6 +117,16 @@ export const ACTION_LABELS: Record<ActionId, string> = {
   preferences: 'Preferences',
   cancel: 'Cancel stroke, extrude, scale, or clear selection',
   constrain: 'Set distance',
+  bevel: 'Bevel',
+  chamfer: 'Chamfer',
+  loopCut: 'Loop cut',
+  inset: 'Inset or outset',
+  knife: 'Knife',
+  subdivide: 'Subdivide',
+  merge: 'Merge vertices',
+  dissolve: 'Dissolve',
+  bridge: 'Bridge',
+  flipNormals: 'Flip normals',
 }
 
 const chord = (key: string, mod = false, shift = false, alt = false): Chord => ({ key, mod, shift, alt })
@@ -128,6 +158,16 @@ export function defaultKeymap(): Keymap {
     preferences: chord(',', true),
     cancel: chord('Escape'),
     constrain: chord('c'),
+    bevel: chord('b'),
+    chamfer: chord('n'),
+    loopCut: chord('l'),
+    inset: chord('i'),
+    knife: chord('k'),
+    subdivide: chord('u'),
+    merge: chord('m'),
+    dissolve: chord('x'),
+    bridge: chord('j'),
+    flipNormals: chord('q'),
   }
 }
 
