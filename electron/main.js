@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startBridgeServer } from '../server/aiBridge.js'
@@ -8,8 +9,25 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const devArg = process.argv.find((arg) => arg.startsWith('--dev='))
 const devUrl = devArg ? devArg.slice('--dev='.length) : ''
 
+function resolveAppIcon() {
+  const root = path.join(__dirname, '..')
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(root, 'build', 'icon.ico'),
+        path.join(root, 'dist', 'icon.png'),
+        path.join(root, 'build', 'icon.png'),
+      ]
+    : [
+        path.join(root, 'dist', 'icon.png'),
+        path.join(root, 'build', 'icon.png'),
+        path.join(root, 'build', 'icon.ico'),
+      ]
+  return candidates.find((candidate) => existsSync(candidate))
+}
+
 async function createWindow() {
   if (!devUrl) await startBridgeServer(4731)
+  const icon = resolveAppIcon()
   const window = new BrowserWindow({
     width: 1480,
     height: 940,
@@ -18,6 +36,7 @@ async function createWindow() {
     backgroundColor: '#10141b',
     title: 'Fynix Studio',
     autoHideMenuBar: true,
+    ...(icon ? { icon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

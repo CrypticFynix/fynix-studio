@@ -18,7 +18,7 @@ export type UpdateState = {
   message?: string
 }
 
-export const APP_VERSION = '0.7.16'
+export const APP_VERSION = '0.7.17'
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
 
 type DesktopUpdates = {

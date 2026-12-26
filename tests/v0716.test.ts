@@ -75,7 +75,7 @@ describe('v0.7.16 updates and packaging', () => {
         mac: { target: string[] }
       }
     }
-    expect(pkg.version).toBe('0.7.16')
+    expect(pkg.version).toBe('0.7.17')
     expect(pkg.build.appId).toBe('com.fynix.studio')
     expect(pkg.build.productName).toBe('Fynix Studio')
     expect(pkg.build.directories.output).toBe('release')
