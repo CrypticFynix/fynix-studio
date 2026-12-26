@@ -11,9 +11,10 @@ type Props = {
   wide?: boolean
   onCommit: (value: number) => void
   onPreview?: (value: number) => void
+  onFocusChange?: (focused: boolean) => void
 }
 
-export function NumericField({ label, value, step = 0.1, min, max, disabled, wide, onCommit, onPreview }: Props) {
+export function NumericField({ label, value, step = 0.1, min, max, disabled, wide, onCommit, onPreview, onFocusChange }: Props) {
   const [text, setText] = useState(formatNumber(value))
   const focused = useRef(false)
 
@@ -67,10 +68,12 @@ export function NumericField({ label, value, step = 0.1, min, max, disabled, wid
         className="h-7 w-full rounded border border-transparent bg-[#10141b] px-1.5 font-mono text-xs text-foreground outline-none focus:border-[#8ee0c6]"
         onFocus={() => {
           focused.current = true
+          onFocusChange?.(true)
         }}
         onBlur={() => {
           focused.current = false
           commit()
+          onFocusChange?.(false)
         }}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

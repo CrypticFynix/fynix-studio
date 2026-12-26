@@ -8,7 +8,7 @@ import type { EditableMesh, MaterialProps, SubElementKind, Vec3 } from './types.
 export type BevelOptions = {
   width: number
   segments: number
-  /** 0 is a flat chamfer, 1 is a round arc. */
+  /** 0 is a flat chamfer, positive is convex and outward, negative is concave and inward. Range is -1 to 1. */
   profile: number
 }
 
@@ -64,7 +64,7 @@ export function bevelMesh(mesh: EditableMesh, kind: SubElementKind, indices: num
 export function bevelEdges(mesh: EditableMesh, edges: Array<{ a: number; b: number }>, options: BevelOptions): EditableMesh {
   const width = options.width
   const segments = Math.max(1, Math.round(options.segments))
-  const profile = Math.min(1, Math.max(0, options.profile))
+  const profile = Math.min(1, Math.max(-1, options.profile))
   if (!(width > EPS)) throw new Error('Bevel width must be greater than zero.')
   const bevel = new Set(edges.map((edge) => edgeKey(edge.a, edge.b)))
   const edgeFaces = edgeFaceMap(mesh)
@@ -919,16 +919,32 @@ function profilePoint(from: Vec3, to: Vec3, edgePoint: Vec3, t: number, profile:
     y: from.y + (to.y - from.y) * t,
     z: from.z + (to.z - from.z) * t,
   }
-  if (profile <= 0) return flat
+  if (profile === 0) return flat
   const va = { x: from.x - edgePoint.x, y: from.y - edgePoint.y, z: from.z - edgePoint.z }
   const vb = { x: to.x - edgePoint.x, y: to.y - edgePoint.y, z: to.z - edgePoint.z }
   const arc = slerp(va, vb, t)
-  const rounded = { x: edgePoint.x + arc.x, y: edgePoint.y + arc.y, z: edgePoint.z + arc.z }
+  const scooped = { x: edgePoint.x + arc.x, y: edgePoint.y + arc.y, z: edgePoint.z + arc.z }
+  const target = profile > 0 ? reflectAcrossSegment(scooped, from, to) : scooped
+  const amount = Math.min(1, Math.abs(profile))
   return {
-    x: flat.x + (rounded.x - flat.x) * profile,
-    y: flat.y + (rounded.y - flat.y) * profile,
-    z: flat.z + (rounded.z - flat.z) * profile,
+    x: flat.x + (target.x - flat.x) * amount,
+    y: flat.y + (target.y - flat.y) * amount,
+    z: flat.z + (target.z - flat.z) * amount,
   }
+}
+
+function reflectAcrossSegment(point: Vec3, a: Vec3, b: Vec3): Vec3 {
+  const ab = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }
+  const ap = { x: point.x - a.x, y: point.y - a.y, z: point.z - a.z }
+  const denom = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z || 1
+  const t = (ap.x * ab.x + ap.y * ab.y + ap.z * ab.z) / denom
+  const proj = { x: a.x + ab.x * t, y: a.y + ab.y * t, z: a.z + ab.z * t }
+  return { x: proj.x * 2 - point.x, y: proj.y * 2 - point.y, z: proj.z * 2 - point.z }
+}
+
+export function flipBevelProfile(profile: number) {
+  if (profile === 0) return -0.65
+  return -profile
 }
 
 function slerp(a: Vec3, b: Vec3, t: number): Vec3 {

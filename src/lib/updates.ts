@@ -18,7 +18,7 @@ export type UpdateState = {
   message?: string
 }
 
-export const APP_VERSION = '0.7.17'
+export const APP_VERSION = '0.7.18'
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
 
 type DesktopUpdates = {
@@ -110,6 +110,10 @@ export async function installUpdate() {
   const state = await api.installUpdate()
   publish(state)
   return state
+}
+
+export function updateBannerVisible(status: UpdateStatus) {
+  return status === 'available' || status === 'downloading' || status === 'downloaded'
 }
 
 export function useUpdateState() {

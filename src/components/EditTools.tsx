@@ -19,6 +19,7 @@ import { engine } from '../studio.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import {
   bevelMesh,
+  flipBevelProfile,
   insetFaces,
   loopCutMesh,
 } from '../core/modelTools.ts'
@@ -202,7 +203,8 @@ export function ModelToolHud() {
       {state.tool === 'bevel' && (
         <>
           <NumberField label="Segments" value={state.segments} step={1} onChange={(segments) => updateModelTool({ segments: Math.max(1, Math.round(segments)) })} />
-          <NumberField label="Profile" value={state.profile} step={0.05} onChange={(profile) => updateModelTool({ profile: Math.min(1, Math.max(0, profile)) })} />
+          <NumberField label="Profile" value={state.profile} step={0.05} onChange={(profile) => updateModelTool({ profile: Math.min(1, Math.max(-1, profile)) })} />
+          <button type="button" className="rounded bg-white/10 px-2 py-0.5" onClick={() => updateModelTool({ profile: flipBevelProfile(state.profile) })}>Flip</button>
         </>
       )}
       {state.tool === 'loopCut' && (

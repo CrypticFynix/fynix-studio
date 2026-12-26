@@ -11,6 +11,7 @@ import { formatNumber } from '../lib/utils.ts'
 import { getNode, isAnyDragging, isDragging, setDragging } from '../lib/nodes.ts'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { requestModalExtrude } from '../lib/extrudeSession.ts'
+import { beginPivotEdit, endPivotEdit } from '../lib/pivotEdit.ts'
 import { engine } from '../studio.ts'
 import { NumericField } from './NumericField.tsx'
 import { ScrollArea } from './ui/scroll-area.tsx'
@@ -107,7 +108,6 @@ function ObjectTab({ object, live, childCount }: { object: SceneObject; live: nu
         <Vec3Fields label="Scale" value={transform.scale} step={0.05} min={0.001} max={1000} disabled={object.locked} onPreview={(axis, next) => preview(object.id, 'scale', axis, next)} onCommit={(axis, next) => commitTransform(object.id, 'scale', axis, next)} />
       </Section>
       {object.kind === 'mesh' && object.geometry && <GeometryGroups object={object} />}
-      {object.editStack && object.editStack.ops.length > 0 && <EditsSection object={object} />}
       {object.kind === 'mesh' && (
         <Group title="Rotation point">
           <p className="text-[10px] leading-4 text-muted-foreground">Local offset from the center. Rotation and scale use this point. The geometry stays put.</p>
@@ -123,6 +123,7 @@ function ObjectTab({ object, live, childCount }: { object: SceneObject; live: nu
                     step={0.05}
                     disabled={object.locked}
                     onCommit={(next) => engine.execute('set_rotation_point', { id: object.id, [axis]: next }, { source: 'human', coalesceKey: `pivot:${object.id}:${axis}` })}
+                    onFocusChange={(focused) => (focused ? beginPivotEdit() : endPivotEdit())}
                   />
                 </div>
                 <ResetButton label={`rotation point ${axis.toUpperCase()}`} disabled={object.locked} onClick={() => engine.execute('set_rotation_point', { id: object.id, reset: axis }, { source: 'human' })} />
@@ -340,115 +341,6 @@ function MapSlot({
   )
 }
 
-function EditsSection({ object }: { object: SceneObject }) {
-  const [open, setOpen] = useState<string | null>(object.editStack?.ops[0]?.id ?? null)
-  const stack = object.editStack
-  if (!stack) return null
-  return (
-    <section className="space-y-2 rounded-md border border-white/10 bg-[#10141b] px-2 py-2" aria-label="Edits">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[10px] font-medium tracking-[0.16em] text-muted-foreground uppercase">Edits</h3>
-        <button
-          type="button"
-          className="rounded px-2 py-0.5 text-[11px] text-[#d7efe4] hover:bg-white/10"
-          disabled={object.locked}
-          onClick={() => engine.execute('bake_edit_stack', { id: object.id }, { source: 'human' })}
-        >
-          Bake
-        </button>
-      </div>
-      {stack.ops.map((op) => {
-        const expanded = open === op.id
-        const editable = op.tool === 'bevel' || op.tool === 'chamfer' || op.tool === 'loopCut' || op.tool === 'inset' || op.tool === 'subdivide' || op.tool === 'merge'
-        return (
-          <div key={op.id} className="rounded border border-white/10 px-2 py-1.5">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-pressed={op.enabled}
-                aria-label={op.enabled ? `Disable ${op.label}` : `Enable ${op.label}`}
-                className={`rounded px-1.5 py-0.5 text-[10px] ${op.enabled ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-white/10 text-muted-foreground'}`}
-                disabled={object.locked}
-                onClick={() => engine.execute('set_edit_op_enabled', { id: object.id, opId: op.id, enabled: !op.enabled }, { source: 'human' })}
-              >
-                {op.enabled ? 'On' : 'Off'}
-              </button>
-              <button type="button" className="min-w-0 flex-1 truncate text-left text-xs" onClick={() => setOpen(expanded ? null : op.id)}>
-                {op.label}{op.warning ? ' · skipped' : ''}
-              </button>
-              {editable && (
-                <button type="button" className="px-1 text-[11px] text-muted-foreground" aria-label={expanded ? `Collapse ${op.label}` : `Expand ${op.label}`} onClick={() => setOpen(expanded ? null : op.id)}>
-                  {expanded ? '▾' : '▸'}
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label={`Remove ${op.label}`}
-                className="px-1 text-muted-foreground hover:text-foreground"
-                disabled={object.locked}
-                onClick={() => engine.execute('remove_edit_op', { id: object.id, opId: op.id }, { source: 'human' })}
-              >
-                ×
-              </button>
-            </div>
-            {expanded && editable && <EditOpFields objectId={object.id} op={op} locked={object.locked} />}
-          </div>
-        )
-      })}
-    </section>
-  )
-}
-
-function EditOpFields({ objectId, op, locked }: { objectId: string; op: NonNullable<SceneObject['editStack']>['ops'][number]; locked: boolean }) {
-  const set = (patch: Record<string, unknown>) => {
-    engine.execute('set_edit_op', { id: objectId, opId: op.id, ...patch }, { source: 'human', coalesceKey: `edit:${objectId}:${op.id}:${Object.keys(patch)[0]}` })
-  }
-  const num = (key: string, fallback: number) => (typeof op.args[key] === 'number' ? op.args[key] as number : fallback)
-  return (
-    <div className="mt-2 space-y-1">
-      {(op.tool === 'bevel' || op.tool === 'chamfer') && (
-        <NumericField wide label="Width" value={num('width', 0.1)} step={0.01} min={0.001} disabled={locked} onCommit={(width) => set({ width })} />
-      )}
-      {op.tool === 'bevel' && (
-        <>
-          <NumericField wide label="Segments" value={num('segments', 3)} step={1} min={1} max={12} disabled={locked} onCommit={(segments) => set({ segments: Math.round(segments) })} />
-          <NumericField wide label="Profile" value={num('profile', 0.65)} step={0.05} min={0} max={1} disabled={locked} onCommit={(profile) => set({ profile })} />
-        </>
-      )}
-      {(op.tool === 'loopCut' || op.tool === 'subdivide') && (
-        <NumericField wide label="Cuts" value={num('cuts', 1)} step={1} min={1} max={16} disabled={locked} onCommit={(cuts) => set({ cuts: Math.round(cuts) })} />
-      )}
-      {op.tool === 'loopCut' && (
-        <NumericField wide label="Slide" value={num('slide', 0.5)} step={0.05} min={0.05} max={0.95} disabled={locked} onCommit={(slide) => set({ slide })} />
-      )}
-      {op.tool === 'inset' && (
-        <>
-          <NumericField wide label="Thickness" value={Math.abs(num('thickness', 0.1))} step={0.01} min={0.001} disabled={locked} onCommit={(thickness) => set({ thickness })} />
-          <NumericField wide label="Depth" value={num('depth', 0)} step={0.01} disabled={locked} onCommit={(depth) => set({ depth })} />
-          <button type="button" className="rounded bg-white/10 px-2 py-0.5 text-[11px]" disabled={locked} onClick={() => set({ outset: num('thickness', 0.1) >= 0, thickness: Math.abs(num('thickness', 0.1)) })}>
-            {num('thickness', 0.1) < 0 ? 'Outset' : 'Inset'}
-          </button>
-          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            <input type="checkbox" checked={op.args.individual !== false} disabled={locked} onChange={(event) => set({ individual: event.target.checked })} />
-            Individual
-          </label>
-        </>
-      )}
-      {op.tool === 'merge' && (
-        <>
-          <div className="flex flex-wrap gap-1">
-            {(['center', 'first', 'last', 'distance'] as const).map((mode) => (
-              <button key={mode} type="button" className={`rounded px-1.5 py-0.5 text-[10px] ${op.args.mode === mode || (!op.args.mode && mode === 'center') ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-white/10'}`} disabled={locked} onClick={() => set({ mergeMode: mode })}>
-                {mode === 'center' ? 'At Center' : mode === 'first' ? 'At First' : mode === 'last' ? 'At Last' : 'By Distance'}
-              </button>
-            ))}
-          </div>
-          <NumericField wide label="Distance" value={num('threshold', 0.001)} step={0.001} min={0} disabled={locked} onCommit={(threshold) => set({ threshold })} />
-        </>
-      )}
-    </div>
-  )
-}
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (

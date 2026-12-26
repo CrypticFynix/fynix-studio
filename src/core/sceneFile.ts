@@ -2,6 +2,7 @@ import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, PRIMITIVE_TYPES } from './geometry.ts'
 import { buildEditableMesh } from './mesh.ts'
 import { isValidId } from './ids.ts'
+import { refreshEditOwners } from './editGeometry.ts'
 import { parseEditStack } from './editStack.ts'
 import { resolveMaterial } from './materials.ts'
 import { isAncestor } from './graph.ts'
@@ -27,7 +28,11 @@ export function toSceneFile(scene: SceneState): SceneFile {
     subSelection: scene.subSelection && scene.objects[scene.subSelection.objectId] ? scene.subSelection : null,
     objects: Object.values(scene.objects)
       .sort((a, b) => a.createdIndex - b.createdIndex)
-      .map((obj) => structuredClone(obj)),
+      .map((obj) => {
+        const copy = structuredClone(obj)
+        delete copy.editOwners
+        return copy
+      }),
   }
 }
 
@@ -162,6 +167,7 @@ function parseObject(entry: unknown, index: number): SceneObject {
   if (isVec3(record.pivot)) base.pivot = { x: record.pivot.x, y: record.pivot.y, z: record.pivot.z }
   const stack = parseEditStack(record.editStack, (mesh) => parseMesh(mesh, base.id))
   if (stack) base.editStack = stack
+  refreshEditOwners(base)
   return base
 }
 

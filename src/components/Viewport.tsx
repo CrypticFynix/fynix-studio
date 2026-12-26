@@ -6,6 +6,7 @@ import { ArcToolIcon, AutoModeIcon, CircleToolIcon, DrawModeIcon, EdgeModeIcon, 
 import { DrawLayer } from './DrawMode.tsx'
 import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './GestureTools.tsx'
 import { EditToolBar, ModelToolHud, ModelToolLayer } from './EditTools.tsx'
+import { EditSelectionHud } from './EditSelectionHud.tsx'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { Ruler } from 'lucide-react'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
@@ -27,6 +28,8 @@ import { createSurfaceMaterials, disposeSurfaceMaterials } from '../core/display
 import { geometryFromMesh, materialSlotsOf } from '../core/sceneMesh.ts'
 import { summarize } from '../core/summary.ts'
 import type { EditableMesh, SceneObject, SelectionMode, SubElementKind, Transform, Vec3 } from '../core/types.ts'
+import { pivotMarkerVisible } from '../core/pivotMarker.ts'
+import { isPivotEditing, subscribePivotEdit } from '../lib/pivotEdit.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { abortExtrude, confirmExtrude } from '../lib/extrudeActions.ts'
 import {
@@ -180,6 +183,7 @@ export function Viewport() {
       <ConstraintPanel />
       <ScalePanel />
       <ModelToolHud />
+      <EditSelectionHud />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -459,6 +463,7 @@ function SceneNodes({ parentId }: { parentId: string | null }) {
 }
 
 function SceneNode({ object, children }: { object: SceneObject; children: ReactNode }) {
+  const editingPivot = useSyncExternalStore(subscribePivotEdit, isPivotEditing)
   const ref = useRef<THREE.Group>(null)
   const meshRef = useRef<THREE.Mesh>(null)
   const liveGeometry = useRef<THREE.BufferGeometry | null>(null)
@@ -660,7 +665,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           }}
         />
       )}
-      {selected && object.kind === 'mesh' && (
+      {pivotMarkerVisible({ selected, transformMode: snap.view.transformMode, editingPivot, pivot: object.pivot }) && object.kind === 'mesh' && (
         <mesh renderOrder={30} raycast={ignoreRaycast}>
           <sphereGeometry args={[0.04, 16, 12]} />
           <meshBasicMaterial color="#ffb25a" depthTest={false} transparent opacity={0.95} toneMapped={false} />
@@ -735,6 +740,9 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           mode={snap.view.selectionMode}
           selected={(snap.scene.subSelections ?? []).filter((item) => item.objectId === object.id)}
         />
+      )}
+      {object.mesh && snap.view.showEditHighlights && object.editOwners && (
+        <EditHighlight mesh={object.mesh} owners={object.editOwners} />
       )}
       {children}
     </group>
@@ -961,9 +969,26 @@ function SelectionBar() {
       </div>
       <div className="pointer-events-auto flex flex-col items-end gap-1">
         <ViewModeSwitch />
+        <EditHighlightToggle />
         <ViewAxisGizmo />
       </div>
     </div>
+  )
+}
+
+function EditHighlightToggle() {
+  const snap = useEngine()
+  const active = snap.view.showEditHighlights
+  return (
+    <button
+      type="button"
+      aria-label="Edits"
+      aria-pressed={active}
+      className={`rounded-full border border-white/10 px-2 py-1 text-[11px] backdrop-blur ${active ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-[#10141bcc] text-[#d5dbe6] hover:bg-white/10'}`}
+      onClick={() => engine.execute('set_edit_highlights', {}, { source: 'human' })}
+    >
+      Edits
+    </button>
   )
 }
 
@@ -1032,6 +1057,22 @@ function FillButton() {
       </TooltipTrigger>
       <TooltipContent>Fill ({formatChord(keymap.fill)})</TooltipContent>
     </Tooltip>
+  )
+}
+
+function EditHighlight({ mesh, owners }: { mesh: EditableMesh; owners: NonNullable<SceneObject['editOwners']> }) {
+  const geometry = useMemo(() => {
+    const faces = owners.faces.flatMap((owner, index) => (owner ? [index] : []))
+    const next = new THREE.BufferGeometry()
+    writeFaceFills(next, mesh, faces)
+    return next
+  }, [mesh, owners])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  if (owners.faces.every((owner) => !owner)) return null
+  return (
+    <mesh geometry={geometry} renderOrder={6} raycast={ignoreRaycast} frustumCulled={false}>
+      <meshBasicMaterial color="#7ad7ff" transparent opacity={0.38} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+    </mesh>
   )
 }
 

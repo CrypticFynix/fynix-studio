@@ -17,6 +17,7 @@ export function MenuBar({ onImport }: { onImport: () => void }) {
     hasSelection: snap.scene.selection.length > 0,
     canExtrude: snap.scene.subSelection?.kind === 'face',
     viewMode: snap.view.viewMode,
+    showEditHighlights: snap.view.showEditHighlights,
     keymap,
   })
   const current = menus.find((menu) => menu.id === open) ?? null

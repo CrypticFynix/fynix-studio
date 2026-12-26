@@ -23,6 +23,7 @@ export type MenuContext = {
   hasSelection: boolean
   canExtrude: boolean
   viewMode: ViewMode
+  showEditHighlights?: boolean
   keymap: Keymap
 }
 
@@ -78,6 +79,7 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
         item('view-wireframe', 'Wireframe', 'set_view_mode', shortcut(keys, 'viewMode'), false, { mode: 'wireframe' }, ctx.viewMode === 'wireframe'),
         item('view-solid', 'Solid', 'set_view_mode', null, false, { mode: 'solid' }, ctx.viewMode === 'solid'),
         item('view-rendered', 'Rendered', 'set_view_mode', null, false, { mode: 'rendered' }, ctx.viewMode === 'rendered'),
+        item('view-edits', 'Edits', 'set_edit_highlights', null, false, undefined, Boolean(ctx.showEditHighlights)),
         item('frame', 'Frame Selection', 'focus_camera', shortcut(keys, 'frameSelection'), !ctx.hasSelection, { target: 'selection' }),
         item('reset-view', 'Reset View', 'focus_camera', null, false, { preset: 'perspective' }),
         item('view-top', 'Top', 'focus_camera', null, false, { preset: 'top' }),

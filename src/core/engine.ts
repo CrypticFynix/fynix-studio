@@ -1,5 +1,6 @@
 import { canonical } from './canonical.ts'
 import { COMMAND_MAP, toolDefinitions, type HandlerResult } from './commands.ts'
+import { refreshEditOwners } from './editGeometry.ts'
 import { recordEditCommand } from './editStack.ts'
 import { listedSubSelections } from './selection.ts'
 import { CommandError } from './errors.ts'
@@ -50,7 +51,7 @@ export type BatchOptions = ExecuteOptions & {
 
 const PROTOCOL: ProtocolInfo = {
   name: 'fynix-studio',
-  version: '0.7.17',
+  version: '0.7.18',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {
     $last: 'Id returned by the previous command in this batch (data.id or data.ids[0]).',
@@ -209,7 +210,10 @@ export class CommandEngine {
           : typeof args.value.id === 'string' ? args.value.id : selectionBefore[0]?.objectId
         const edited = editedId ? draft.scene.objects[editedId] : undefined
         const beforeMesh = editedId ? meshesBefore.get(editedId) : undefined
-        if (edited && beforeMesh) recordEditCommand(edited, beforeMesh, name, args.value, selectionBefore)
+        if (edited && beforeMesh) {
+          recordEditCommand(edited, beforeMesh, name, args.value, selectionBefore)
+          refreshEditOwners(edited)
+        }
         results.push({ ok: true, command: name, data: outcome.data, label: outcome.label })
         lastId = extractLastId(outcome.data) ?? lastId
         pending.push({ name, args: args.value, outcome, undoable: def.undoable })

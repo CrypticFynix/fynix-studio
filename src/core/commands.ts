@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { DRAW_COMMANDS } from './drawCommands.ts'
 import { armModelTool, modelToolState } from '../lib/modelToolSession.ts'
+import { refreshEditOwners } from './editGeometry.ts'
 import { bakeEditStack, replayEditStack } from './editStack.ts'
 import {
   bevelCommand,
@@ -407,6 +408,7 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
     }
     obj.mesh = rebuilt
     delete obj.editStack
+    delete obj.editOwners
     if (state.scene.subSelection?.objectId === id) replaceSubSelection(state.scene, null)
   }
   return { data: { ids }, label: 'Edit geometry' }
@@ -478,6 +480,7 @@ function setRotationPoint(state: AppState, args: Record<string, unknown>): Handl
     if (Math.hypot(delta.x, delta.y, delta.z) < 1e-8) continue
     obj.mesh = shiftMeshPositions(obj.mesh, { x: -delta.x, y: -delta.y, z: -delta.z })
     if (obj.editStack) obj.editStack.baseMesh = shiftMeshPositions(obj.editStack.baseMesh, { x: -delta.x, y: -delta.y, z: -delta.z })
+    refreshEditOwners(obj)
     const parentDelta = pivotParentDelta(obj.transform, delta)
     obj.transform.position = {
       x: obj.transform.position.x + parentDelta.x,
@@ -1088,6 +1091,7 @@ function setEditOp(state: AppState, args: Record<string, unknown>): HandlerResul
   }
   op.args = { ...op.args, ...patch }
   replayEditStack(obj)
+  refreshEditOwners(obj)
   return { label: `Edit ${op.label}`, data: { id: obj.id, opId } }
 }
 
@@ -1097,6 +1101,7 @@ function setEditOpEnabled(state: AppState, args: Record<string, unknown>): Handl
   if (!op) fail('That edit is gone.')
   op.enabled = readBoolean(args.enabled, 'enabled')
   replayEditStack(obj)
+  refreshEditOwners(obj)
   return { label: op.enabled ? `Enable ${op.label}` : `Disable ${op.label}`, data: { id: obj.id, opId: op.id, enabled: op.enabled } }
 }
 
@@ -1109,13 +1114,18 @@ function removeEditOp(state: AppState, args: Record<string, unknown>): HandlerRe
   if (next.length === 0) {
     obj.mesh = obj.editStack!.baseMesh
     delete obj.editStack
-  } else replayEditStack(obj)
+    delete obj.editOwners
+  } else {
+    replayEditStack(obj)
+    refreshEditOwners(obj)
+  }
   return { label: 'Remove edit', data: { id: obj.id, opId } }
 }
 
 function bakeEditStackCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
   const obj = stackObject(state, args)
   bakeEditStack(obj)
+  delete obj.editOwners
   return { label: 'Bake edits', data: { id: obj.id } }
 }
 
@@ -1526,6 +1536,18 @@ export const COMMANDS: CommandDef[] = [
     },
   },
   {
+    name: 'set_edit_highlights',
+    undoable: false,
+    description: 'Show or hide the Edits highlight layer. Omit enabled to toggle. Off by default. View state, not undone.',
+    inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } },
+    run: (state, args) => {
+      const enabled = typeof args.enabled === 'boolean' ? args.enabled : !state.view.showEditHighlights
+      if (state.view.showEditHighlights === enabled) return { silent: true, data: { enabled } }
+      state.view.showEditHighlights = enabled
+      return { label: enabled ? 'Show edit highlights' : 'Hide edit highlights', data: { enabled } }
+    },
+  },
+  {
     name: 'set_view_mode',
     undoable: false,
     description: 'Set the viewport shading mode. wireframe draws edges only and is see-through. solid uses each object color with flat shading and no scene lights or shadows. rendered uses the object color, scene lights, and shadows. Z cycles the three. View state, not undone. Example: {"mode":"solid"}.',
@@ -1675,7 +1697,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'bevel',
     undoable: true,
-    description: 'Bevel selected edges, vertices, or the boundary edges of selected faces. width is meters. segments defaults to 3. profile 0 is flat and 1 is round. Example: {"kind":"edge","indices":[0],"width":0.1,"segments":3}.',
+    description: 'Bevel selected edges, vertices, or the boundary edges of selected faces. width is meters. segments defaults to 3. profile 0 is flat, positive is convex, and negative is concave, from -1 to 1. Example: {"kind":"edge","indices":[0],"width":0.1,"segments":3,"profile":0.65}.',
     inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } }, width: { type: 'number' }, segments: { type: 'number' }, profile: { type: 'number' } } },
     run: bevelCommand,
   },

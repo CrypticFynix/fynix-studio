@@ -145,6 +145,8 @@ export type SceneObject = {
   pivot?: Vec3
   /** Present only after an Edit mode operation. Replay starts from baseMesh. */
   editStack?: EditStack
+  /** Runtime map of mesh elements created by recorded edits. Not saved. */
+  editOwners?: EditOwners
   createdIndex: number
 }
 
@@ -197,6 +199,8 @@ export type ViewState = {
   cameraRequest: CameraRequest | null
   panelRequest: PanelRequest
   extrudeArm: ExtrudeArm
+  /** Highlight geometry created by recorded edits. Off by default. View state, not undone. */
+  showEditHighlights: boolean
 }
 
 export type EditOpTool = 'bevel' | 'chamfer' | 'loopCut' | 'inset' | 'subdivide' | 'merge' | 'extrude' | 'fill' | 'dissolve' | 'bridge' | 'flipNormals' | 'knife'
@@ -214,6 +218,12 @@ export type EditStack = {
   baseMesh: EditableMesh
   ops: EditOp[]
   nextOp: number
+}
+
+export type EditOwners = {
+  faces: Array<string | null>
+  edges: Array<string | null>
+  vertices: Array<string | null>
 }
 
 export type AppState = {
@@ -332,7 +342,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.17'
+  version: '0.7.18'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -364,6 +374,7 @@ export function createInitialView(): ViewState {
     cameraRequest: null,
     panelRequest: null,
     extrudeArm: null,
+    showEditHighlights: false,
   }
 }
 
