@@ -26,6 +26,7 @@ export type PublicSnapshot = {
   canRedo: boolean
   undoLabel: string | null
   redoLabel: string | null
+  historyToken: string
   revision: number
 }
 
@@ -51,7 +52,7 @@ export type BatchOptions = ExecuteOptions & {
 
 const PROTOCOL: ProtocolInfo = {
   name: 'fynix-studio',
-  version: '0.7.18',
+  version: '0.7.19',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {
     $last: 'Id returned by the previous command in this batch (data.id or data.ids[0]).',
@@ -127,6 +128,10 @@ export class CommandEngine {
 
   canRedo() {
     return this.redoStack.length > 0
+  }
+
+  historyToken() {
+    return this.undoStack[this.undoStack.length - 1]?.id ?? 'root'
   }
 
   beginTransaction(label: string) {
@@ -339,6 +344,7 @@ export class CommandEngine {
       canRedo: this.redoStack.length > 0,
       undoLabel: undo?.label ?? null,
       redoLabel: redo?.label ?? null,
+      historyToken: this.historyToken(),
       revision: this.revision,
     }
   }

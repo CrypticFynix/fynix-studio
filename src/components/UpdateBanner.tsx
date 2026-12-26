@@ -31,5 +31,6 @@ export function UpdateBanner() {
 
 function bannerText(state: ReturnType<typeof useUpdateState>) {
   if (state.status === 'downloading') return state.message ?? `Downloading update… ${Math.round(state.percent ?? 0)}%`
+  if (state.status === 'downloaded') return state.message ?? 'Update ready, installs when you close Fynix Studio, or Restart now'
   return state.message ?? 'An update is available.'
 }

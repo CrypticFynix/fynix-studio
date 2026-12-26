@@ -1,12 +1,12 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import electronUpdater from 'electron-updater'
-import { createUpdateController } from './updateState.js'
+import { createUpdateController, quitAndInstallSilent, UPDATE_READY_MESSAGE } from './updateState.js'
 
 const { autoUpdater } = electronUpdater
 const STARTUP_CHECK_DELAY_MS = 4000
 let backgroundCheck = false
 
-export function registerUpdater() {
+export function registerUpdater(hooks = {}) {
   const controller = createUpdateController(app.getVersion())
 
   autoUpdater.autoDownload = false
@@ -45,7 +45,7 @@ export function registerUpdater() {
   ipcMain.handle('updates:get-state', () => controller.getState())
   ipcMain.handle('updates:check', async () => checkForUpdates(controller, false))
   ipcMain.handle('updates:download', async () => downloadUpdate(controller))
-  ipcMain.handle('updates:install', () => installUpdate(controller))
+  ipcMain.handle('updates:install', () => installUpdate(controller, hooks))
 
   if (app.isPackaged) {
     setTimeout(() => {
@@ -120,11 +120,18 @@ async function downloadUpdate(controller) {
   }
 }
 
-function installUpdate(controller) {
+async function installUpdate(controller, hooks) {
   if (!app.isPackaged) return controller.apply({ type: 'dev-mode' })
   if (controller.getState().status !== 'downloaded') {
     return controller.apply({ type: 'error', message: 'Download the update before restarting.' })
   }
-  autoUpdater.quitAndInstall()
+  if (hooks.confirmQuit) {
+    const proceed = await hooks.confirmQuit()
+    if (!proceed) return controller.getState()
+  }
+  hooks.allowQuit?.()
+  quitAndInstallSilent(autoUpdater)
   return controller.getState()
 }
+
+export { UPDATE_READY_MESSAGE }

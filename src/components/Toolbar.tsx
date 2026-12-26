@@ -29,6 +29,7 @@ import { browserStorage } from '../lib/aiStudioPrefs.ts'
 import { useKeymap } from '../lib/keybindings.ts'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
+import { confirmDiscardUnsaved, currentWindowTitle, documentName, isDocumentDirty, openDocumentFromDesktop, openDocumentJson, subscribeDocument } from '../lib/documentSession.ts'
 import { engine } from '../studio.ts'
 import { MenuBar } from './MenuBar.tsx'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
@@ -67,10 +68,22 @@ export function Toolbar({
   const constraining = useSyncExternalStore(subscribeConstraint, () => constraintState().phase !== 'idle')
   const fileRef = useRef<HTMLInputElement>(null)
   const mode = snap.view.transformMode
+  const dirty = useSyncExternalStore(subscribeDocument, isDocumentDirty, isDocumentDirty)
+  const title = useSyncExternalStore(subscribeDocument, currentWindowTitle, currentWindowTitle)
+  const openName = useSyncExternalStore(subscribeDocument, documentName, documentName)
 
   async function onImport(file: File) {
     const text = await file.text()
-    engine.execute('import_scene_json', { json: text, mode: 'replace' }, { source: 'human' })
+    openDocumentJson(text, file.name)
+  }
+
+  async function requestImport() {
+    if (!(await confirmDiscardUnsaved())) return
+    if (window.fynixDesktop?.openSceneFile) {
+      await openDocumentFromDesktop()
+      return
+    }
+    fileRef.current?.click()
   }
 
   return (
@@ -81,12 +94,14 @@ export function Toolbar({
           <rect x="13" y="5" width="16" height="16" rx="3.5" fill="#e3a15a" />
         </svg>
         <div className="leading-tight">
-          <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap">Fynix Studio</div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.18</div>
+          <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap" title={title}>
+            Fynix Studio{openName ? ` — ${openName}` : ''}{dirty ? ' •' : ''}
+          </div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.19</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
-      <MenuBar onImport={() => fileRef.current?.click()} />
+      <MenuBar onImport={() => requestImport()} />
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
       {compact && (
         <IconTip label={dockOpen ? 'Hide scene dock' : 'Show scene dock'}>
@@ -220,7 +235,7 @@ export function Toolbar({
       <input
         ref={fileRef}
         type="file"
-        accept="application/json,.json"
+        accept="application/json,.json,.fynix"
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0]

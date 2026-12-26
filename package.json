@@ -2,7 +2,7 @@
   "name": "fynix-studio",
   "productName": "Fynix Studio",
   "private": true,
-  "version": "0.7.18",
+  "version": "0.7.19",
   "type": "module",
   "description": "Fynix Studio is a desktop 3D studio where people and AI agents edit the same scene through one command bus.",
   "main": "electron/main.js",
@@ -82,13 +82,16 @@
       "target": [
         "nsis"
       ],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "artifactName": "Fynix-Studio-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "artifactName": "Fynix-Studio-Setup-${version}.${ext}",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     },

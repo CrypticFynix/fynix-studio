@@ -50,6 +50,8 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
       items: [
         item('new', 'New', 'clear_scene', null),
         item('import', 'Open…', 'import_scene_json', null),
+        item('save', 'Save', 'export_scene_json', null),
+        item('save-as', 'Save As…', 'export_scene_json', null),
         item('export-json', 'Save Scene JSON', 'export_scene_json', null),
         item('export-gltf', 'Export glTF', 'export_gltf', null),
         item('export-obj', 'Export OBJ', 'export_obj', null),

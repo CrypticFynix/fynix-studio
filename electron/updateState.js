@@ -16,6 +16,13 @@ export const UPDATE_STATUSES = [
 ]
 
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
+export const UPDATE_READY_MESSAGE = 'Update ready, installs when you close Fynix Studio, or Restart now'
+export const SILENT_INSTALL_ARGS = [true, true]
+
+/** @param {{ quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) => void }} updater */
+export function quitAndInstallSilent(updater) {
+  updater.quitAndInstall(true, true)
+}
 
 /** @param {string} currentVersion @returns {UpdateState} */
 export function initialUpdateState(currentVersion) {
@@ -60,7 +67,7 @@ export function reduceUpdateState(state, event) {
         currentVersion: state.currentVersion,
         availableVersion: event.version ?? state.availableVersion,
         percent: 100,
-        message: 'Update downloaded. Restart to install.',
+        message: UPDATE_READY_MESSAGE,
       }
     case 'error':
       return {

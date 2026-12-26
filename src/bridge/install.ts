@@ -24,6 +24,12 @@ declare global {
       installUpdate?: () => Promise<import('../lib/updates.ts').UpdateState>
       getUpdateState?: () => Promise<import('../lib/updates.ts').UpdateState>
       onUpdateState?: (callback: (state: import('../lib/updates.ts').UpdateState) => void) => () => void
+      setDocumentState?: (state: { dirty: boolean; title: string }) => void
+      confirmUnsaved?: () => Promise<'save' | 'dont-save' | 'cancel'>
+      saveSceneFile?: (payload: { json: string; path?: string | null; defaultName?: string }) => Promise<{ ok: boolean; canceled?: boolean; path?: string; name?: string }>
+      openSceneFile?: () => Promise<{ ok: boolean; canceled?: boolean; path?: string; name?: string; json?: string }>
+      onRequestSave?: (callback: () => void) => () => void
+      reportSaveResult?: (ok: boolean) => void
     }
   }
 }

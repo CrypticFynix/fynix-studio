@@ -3,10 +3,11 @@ import { studioMenus, type MenuItem } from '../core/menuModel.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { useKeymap } from '../lib/keybindings.ts'
 import { checkForUpdates } from '../lib/updates.ts'
+import { confirmDiscardUnsaved, newDocument, replaceWithPreset, saveDocument } from '../lib/documentSession.ts'
 import { downloadText } from '../lib/utils.ts'
 import { engine } from '../studio.ts'
 
-export function MenuBar({ onImport }: { onImport: () => void }) {
+export function MenuBar({ onImport }: { onImport: () => void | Promise<void> }) {
   const snap = useEngine()
   const keymap = useKeymap()
   const [open, setOpen] = useState<string | null>(null)
@@ -70,8 +71,29 @@ export function MenuBar({ onImport }: { onImport: () => void }) {
   function run(item: MenuItem) {
     setOpen(null)
     if (item.disabled) return
+    void runItem(item)
+  }
+
+  async function runItem(item: MenuItem) {
+    if (item.id === 'new') {
+      if (await confirmDiscardUnsaved()) newDocument()
+      return
+    }
     if (item.id === 'import') {
-      onImport()
+      await onImport()
+      return
+    }
+    if (item.id === 'save') {
+      await saveDocument(false)
+      return
+    }
+    if (item.id === 'save-as') {
+      await saveDocument(true)
+      return
+    }
+    if (item.command === 'load_preset') {
+      if (!(await confirmDiscardUnsaved())) return
+      replaceWithPreset(String(item.args?.name ?? ''))
       return
     }
     if (item.id === 'check-updates' || item.command === 'check_for_updates') {

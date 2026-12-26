@@ -16,6 +16,8 @@ import { useKeymap } from './lib/keybindings.ts'
 import { persistViewMode, readViewMode } from './lib/viewModePrefs.ts'
 import { AboutDialog, PreferencesDialog } from './components/PreferencesDialog.tsx'
 import { UpdateBanner } from './components/UpdateBanner.tsx'
+import { UnsavedChangesDialog } from './components/UnsavedChangesDialog.tsx'
+import { confirmDiscardUnsaved, currentWindowTitle, openDocumentJson, subscribeDocument, syncDocumentFromEngine, wireDocumentBridge } from './lib/documentSession.ts'
 import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
 import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { requestModalExtrude } from './lib/extrudeSession.ts'
@@ -57,12 +59,17 @@ export default function App() {
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const latestError = activeCommandError(snap.log)
   const showError = latestError && latestError.id !== dismissedError ? latestError : null
-  const primary = snap.scene.selection[snap.scene.selection.length - 1]
-  const primaryName = primary ? snap.scene.objects[primary]?.name : null
+  useEffect(() => {
+    wireDocumentBridge()
+    return subscribeDocument(() => {
+      document.title = currentWindowTitle()
+    })
+  }, [])
 
   useEffect(() => {
-    document.title = primaryName ? `Fynix Studio — ${primaryName}` : 'Fynix Studio'
-  }, [primaryName])
+    syncDocumentFromEngine()
+    document.title = currentWindowTitle()
+  }, [snap.revision, snap.historyToken])
 
   useEffect(() => {
     if (!showError) return
@@ -276,7 +283,10 @@ export default function App() {
       const file = event.dataTransfer?.files?.[0]
       if (!file || !file.name.endsWith('.json')) return
       event.preventDefault()
-      void file.text().then((text) => engine.execute('import_scene_json', { json: text }, { source: 'human' }))
+      void file.text().then(async (text) => {
+        if (!(await confirmDiscardUnsaved())) return
+        openDocumentJson(text, file.name)
+      })
     }
     const onDrag = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
@@ -358,6 +368,7 @@ export default function App() {
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <PreferencesDialog open={preferencesOpen} onOpenChange={setPreferencesOpen} />
       <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+      <UnsavedChangesDialog />
       </div>
     </TooltipProvider>
   )

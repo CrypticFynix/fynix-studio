@@ -18,8 +18,9 @@ export type UpdateState = {
   message?: string
 }
 
-export const APP_VERSION = '0.7.18'
+export const APP_VERSION = '0.7.19'
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
+export const UPDATE_READY_MESSAGE = 'Update ready, installs when you close Fynix Studio, or Restart now'
 
 type DesktopUpdates = {
   checkForUpdates?: () => Promise<UpdateState>
@@ -46,13 +47,31 @@ function fallback(status: UpdateState['status'], message?: string): UpdateState 
   return { status, currentVersion: APP_VERSION, message }
 }
 
+function applyPreviewQuery() {
+  if (typeof window === 'undefined') return
+  const update = new URLSearchParams(window.location.search).get('update')
+  if (update !== 'downloaded') return
+  publish({
+    status: 'downloaded',
+    currentVersion: APP_VERSION,
+    availableVersion: '0.7.20',
+    percent: 100,
+    message: UPDATE_READY_MESSAGE,
+  })
+}
+
 function wireDesktop() {
   if (wired || typeof window === 'undefined') return
   wired = true
+  applyPreviewQuery()
   const api = desktop()
   if (!api?.getUpdateState) return
   void api.getUpdateState().then(publish).catch(() => undefined)
   api.onUpdateState?.(publish)
+}
+
+export function publishUpdateState(state: UpdateState) {
+  publish(state)
 }
 
 export function getUpdateState() {
