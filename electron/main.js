@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startBridgeServer } from '../server/aiBridge.js'
+import { registerUpdater } from './updater.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const devArg = process.argv.find((arg) => arg.startsWith('--dev='))
@@ -18,7 +19,7 @@ async function createWindow() {
     title: 'Fynix Studio',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -29,6 +30,7 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
+  registerUpdater()
   void createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow()

@@ -96,6 +96,6 @@ describe('v0.7.14 edit stack', () => {
     engine.undo()
     expect(engine.getScene().objects.cube_1.editStack?.ops.length).toBe(2)
     expect(original.faces).toHaveLength(6)
-    expect(engine.getProtocol().version).toBe('0.7.15')
+    expect(engine.getProtocol().version).toBe('0.7.16')
   })
 })

@@ -16,7 +16,15 @@ declare global {
   interface Window {
     aiModeler?: AiModelerApi
     fynixStudio?: AiModelerApi
-    fynixDesktop?: { isDesktop: boolean; bridgeUrl?: string }
+    fynixDesktop?: {
+      isDesktop: boolean
+      bridgeUrl?: string
+      checkForUpdates?: () => Promise<import('../lib/updates.ts').UpdateState>
+      downloadUpdate?: () => Promise<import('../lib/updates.ts').UpdateState>
+      installUpdate?: () => Promise<import('../lib/updates.ts').UpdateState>
+      getUpdateState?: () => Promise<import('../lib/updates.ts').UpdateState>
+      onUpdateState?: (callback: (state: import('../lib/updates.ts').UpdateState) => void) => () => void
+    }
   }
 }
 

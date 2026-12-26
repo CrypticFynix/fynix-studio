@@ -2,7 +2,7 @@
   "name": "fynix-studio",
   "productName": "Fynix Studio",
   "private": true,
-  "version": "0.7.15",
+  "version": "0.7.16",
   "type": "module",
   "description": "Fynix Studio is a desktop 3D studio where people and AI agents edit the same scene through one command bus.",
   "main": "electron/main.js",
@@ -13,7 +13,10 @@
     "preview": "vite preview --host 127.0.0.1 --port 4730 --strictPort",
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "dist:dir": "npm run build && electron-builder --dir --publish never",
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",
@@ -31,11 +34,13 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "earcut": "^3.2.4",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.62.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.0",
-    "three": "^0.186.1"
+    "three": "^0.186.1",
+    "ws": "^8.22.0"
   },
   "overrides": {
     "joi": "18.3.2"
@@ -49,12 +54,56 @@
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^10.0.6",
     "electron": "^45.1.0",
+    "electron-builder": "^26.18.0",
     "oxlint": "^1.89.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.0.5",
-    "wait-on": "^9.5.1",
-    "ws": "^8.22.0"
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.fynix.studio",
+    "productName": "Fynix Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/aiBridge.js",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.graphics-design"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Graphics"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "CrypticFynix",
+      "repo": "fynix-studio",
+      "releaseType": "release"
+    }
   }
 }

@@ -15,6 +15,7 @@ import { matchAction } from './core/keymap.ts'
 import { useKeymap } from './lib/keybindings.ts'
 import { persistViewMode, readViewMode } from './lib/viewModePrefs.ts'
 import { AboutDialog, PreferencesDialog } from './components/PreferencesDialog.tsx'
+import { UpdateBanner } from './components/UpdateBanner.tsx'
 import { browserStorage, readAiStudioOpen, writeAiStudioOpen } from './lib/aiStudioPrefs.ts'
 import { abortExtrude, confirmExtrude } from './lib/extrudeActions.ts'
 import { requestModalExtrude } from './lib/extrudeSession.ts'
@@ -297,6 +298,7 @@ export default function App() {
           onToggleDock={() => setDockOpen((open) => !open)}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <UpdateBanner />
           <Viewport />
           {(!compact || dockOpen) && (
             <>

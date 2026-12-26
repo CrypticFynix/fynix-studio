@@ -126,6 +126,7 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
       label: 'Help',
       items: [
         item('shortcuts', 'Keyboard Shortcuts', 'open_panel', shortcut(keys, 'showShortcuts'), false, { panel: 'shortcuts' }),
+        item('check-updates', 'Check for Updates…', 'check_for_updates', null),
         item('about', 'About', 'open_panel', null, false, { panel: 'about' }),
       ],
     },

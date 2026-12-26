@@ -8,6 +8,7 @@ import { aiBridgePlugin } from './server/vitePlugin.ts'
 const root = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss(), aiBridgePlugin()],
   resolve: {
     alias: { '@': path.resolve(root, 'src') },

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { studioMenus, type MenuItem } from '../core/menuModel.ts'
 import { useEngine } from '../hooks/useEngine.ts'
 import { useKeymap } from '../lib/keybindings.ts'
+import { checkForUpdates } from '../lib/updates.ts'
 import { downloadText } from '../lib/utils.ts'
 import { engine } from '../studio.ts'
 
@@ -70,6 +71,10 @@ export function MenuBar({ onImport }: { onImport: () => void }) {
     if (item.disabled) return
     if (item.id === 'import') {
       onImport()
+      return
+    }
+    if (item.id === 'check-updates' || item.command === 'check_for_updates') {
+      void checkForUpdates()
       return
     }
     if (item.command === 'undo') {

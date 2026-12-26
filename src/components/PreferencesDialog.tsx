@@ -12,6 +12,7 @@ import {
   type Chord,
 } from '../core/keymap.ts'
 import { replaceKeymap, useKeymap } from '../lib/keybindings.ts'
+import { APP_VERSION, checkForUpdates, downloadUpdate, installUpdate, useUpdateState } from '../lib/updates.ts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 
 export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -22,7 +23,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <DialogTitle>About Fynix Studio</DialogTitle>
         </DialogHeader>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Fynix Studio 0.7.15 is a desktop 3D studio where a person and an AI agent edit the same scene through one command bus. Length is meters, Y is up, and +Z faces the default camera.
+          Fynix Studio {APP_VERSION} is a desktop 3D studio where a person and an AI agent edit the same scene through one command bus. Length is meters, Y is up, and +Z faces the default camera.
         </p>
       </DialogContent>
     </Dialog>
@@ -31,6 +32,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
 export function PreferencesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const keymap = useKeymap()
+  const updates = useUpdateState()
   const [listening, setListening] = useState<ActionId | null>(null)
   const [conflict, setConflict] = useState<{ action: ActionId; chord: Chord; other: ActionId } | null>(null)
 
@@ -67,6 +69,30 @@ export function PreferencesDialog({ open, onOpenChange }: { open: boolean; onOpe
         <DialogHeader>
           <DialogTitle>Preferences</DialogTitle>
         </DialogHeader>
+        <section className="mb-4 rounded-lg border border-border bg-secondary/40 p-3">
+          <h3 className="text-sm font-medium">Updates</h3>
+          <p className="mt-1 text-xs text-muted-foreground">Version {updates.currentVersion || APP_VERSION}</p>
+          <p className="mt-1 text-xs text-[#d5dbe6]">{updates.message ?? 'Check GitHub Releases for a newer installed build.'}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-full bg-[#8ee0c6] px-3 py-1 text-xs text-[#10241c]"
+              onClick={() => void checkForUpdates()}
+            >
+              Check for Updates
+            </button>
+            {updates.status === 'available' && (
+              <button type="button" className="rounded-full border border-white/15 px-3 py-1 text-xs" onClick={() => void downloadUpdate()}>
+                Download
+              </button>
+            )}
+            {updates.status === 'downloaded' && (
+              <button type="button" className="rounded-full border border-white/15 px-3 py-1 text-xs" onClick={() => void installUpdate()}>
+                Restart to Update
+              </button>
+            )}
+          </div>
+        </section>
         <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
           Fill is F. Frame selection is Home. Z cycles Wireframe, Solid, and Rendered. Click a binding, then press the new key. Hold Ctrl, Shift, or Alt to include it.
         </p>
