@@ -2,6 +2,7 @@ import { fail } from './errors.ts'
 import { applyGeometryPatch, defaultGeometry, PRIMITIVE_TYPES } from './geometry.ts'
 import { buildEditableMesh } from './mesh.ts'
 import { isValidId } from './ids.ts'
+import { parseEditStack } from './editStack.ts'
 import { resolveMaterial } from './materials.ts'
 import { isAncestor } from './graph.ts'
 import { isVec3 } from './read.ts'
@@ -159,6 +160,8 @@ function parseObject(entry: unknown, index: number): SceneObject {
   base.material = resolveMaterial(materialInput as Record<string, unknown>)
   base.mesh = parseMesh(record.mesh, record.id) ?? buildEditableMesh(geometry)
   if (isVec3(record.pivot)) base.pivot = { x: record.pivot.x, y: record.pivot.y, z: record.pivot.z }
+  const stack = parseEditStack(record.editStack, (mesh) => parseMesh(mesh, base.id))
+  if (stack) base.editStack = stack
   return base
 }
 

@@ -143,6 +143,8 @@ export type SceneObject = {
   mesh?: EditableMesh
   /** Local offset from the geometry center. The object rotates and scales around this point. */
   pivot?: Vec3
+  /** Present only after an Edit mode operation. Replay starts from baseMesh. */
+  editStack?: EditStack
   createdIndex: number
 }
 
@@ -195,6 +197,23 @@ export type ViewState = {
   cameraRequest: CameraRequest | null
   panelRequest: PanelRequest
   extrudeArm: ExtrudeArm
+}
+
+export type EditOpTool = 'bevel' | 'chamfer' | 'loopCut' | 'inset' | 'subdivide' | 'merge' | 'extrude' | 'fill' | 'dissolve' | 'bridge' | 'flipNormals' | 'knife'
+
+export type EditOp = {
+  id: string
+  tool: EditOpTool
+  label: string
+  enabled: boolean
+  args: Record<string, unknown>
+  warning?: boolean
+}
+
+export type EditStack = {
+  baseMesh: EditableMesh
+  ops: EditOp[]
+  nextOp: number
 }
 
 export type AppState = {
@@ -313,7 +332,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.13'
+  version: '0.7.14'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]

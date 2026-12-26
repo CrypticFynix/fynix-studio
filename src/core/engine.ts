@@ -1,5 +1,7 @@
 import { canonical } from './canonical.ts'
 import { COMMAND_MAP, toolDefinitions, type HandlerResult } from './commands.ts'
+import { recordEditCommand } from './editStack.ts'
+import { listedSubSelections } from './selection.ts'
 import { CommandError } from './errors.ts'
 import { summarize } from './summary.ts'
 import { sceneToJson, toSceneFile } from './sceneFile.ts'
@@ -48,7 +50,7 @@ export type BatchOptions = ExecuteOptions & {
 
 const PROTOCOL: ProtocolInfo = {
   name: 'fynix-studio',
-  version: '0.7.13',
+  version: '0.7.14',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {
     $last: 'Id returned by the previous command in this batch (data.id or data.ids[0]).',
@@ -196,7 +198,18 @@ export class CommandEngine {
         break
       }
       try {
+        const selectionBefore = structuredClone(listedSubSelections(draft.scene))
+        const meshesBefore = new Map<string, NonNullable<AppState['scene']['objects'][string]['mesh']>>()
+        for (const object of Object.values(draft.scene.objects)) {
+          if (object.mesh) meshesBefore.set(object.id, structuredClone(object.mesh))
+        }
         const outcome = def.run(draft, args.value)
+        const editedId = outcome.data && typeof outcome.data === 'object' && 'id' in outcome.data && typeof outcome.data.id === 'string'
+          ? outcome.data.id
+          : typeof args.value.id === 'string' ? args.value.id : selectionBefore[0]?.objectId
+        const edited = editedId ? draft.scene.objects[editedId] : undefined
+        const beforeMesh = editedId ? meshesBefore.get(editedId) : undefined
+        if (edited && beforeMesh) recordEditCommand(edited, beforeMesh, name, args.value, selectionBefore)
         results.push({ ok: true, command: name, data: outcome.data, label: outcome.label })
         lastId = extractLastId(outcome.data) ?? lastId
         pending.push({ name, args: args.value, outcome, undoable: def.undoable })

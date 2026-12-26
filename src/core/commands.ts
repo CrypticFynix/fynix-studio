@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { getCameraFocus } from '../lib/cameraFocus.ts'
 import { DRAW_COMMANDS } from './drawCommands.ts'
 import { armModelTool, modelToolState } from '../lib/modelToolSession.ts'
+import { bakeEditStack, replayEditStack } from './editStack.ts'
 import {
   bevelCommand,
   bridgeCommand,
@@ -405,6 +406,7 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
       rebuilt.faceMaterials = previousFaces.map((item) => (item ? cloneMaterial(item) : null))
     }
     obj.mesh = rebuilt
+    delete obj.editStack
     if (state.scene.subSelection?.objectId === id) replaceSubSelection(state.scene, null)
   }
   return { data: { ids }, label: 'Edit geometry' }
@@ -475,6 +477,7 @@ function setRotationPoint(state: AppState, args: Record<string, unknown>): Handl
     const delta = { x: next.x - current.x, y: next.y - current.y, z: next.z - current.z }
     if (Math.hypot(delta.x, delta.y, delta.z) < 1e-8) continue
     obj.mesh = shiftMeshPositions(obj.mesh, { x: -delta.x, y: -delta.y, z: -delta.z })
+    if (obj.editStack) obj.editStack.baseMesh = shiftMeshPositions(obj.editStack.baseMesh, { x: -delta.x, y: -delta.y, z: -delta.z })
     const parentDelta = pivotParentDelta(obj.transform, delta)
     obj.transform.position = {
       x: obj.transform.position.x + parentDelta.x,
@@ -1059,6 +1062,63 @@ function setSelectionMode(state: AppState, args: Record<string, unknown>): Handl
   return { label: `Select ${mode}`, data: { mode, id: obj.id } }
 }
 
+function stackObject(state: AppState, args: Record<string, unknown>) {
+  const obj = lookupMesh(state, readString(args.id, 'id'), true)
+  if (!obj.editStack) fail(`${obj.name} has no edit stack.`)
+  return obj
+}
+
+function setEditOp(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = stackObject(state, args)
+  const opId = readString(args.opId, 'opId')
+  const op = obj.editStack!.ops.find((item) => item.id === opId)
+  if (!op) fail(`No edit "${opId}".`)
+  const patch = { ...args }
+  delete patch.id
+  delete patch.opId
+  if (typeof patch.outset === 'boolean' || typeof patch.thickness === 'number') {
+    const outset = typeof patch.outset === 'boolean' ? patch.outset : Number(op.args.thickness) < 0
+    const thickness = typeof patch.thickness === 'number' ? Math.abs(patch.thickness) : Math.abs(Number(op.args.thickness) || 0.1)
+    patch.thickness = outset ? -thickness : thickness
+    delete patch.outset
+  }
+  if (patch.mergeMode != null) {
+    patch.mode = patch.mergeMode
+    delete patch.mergeMode
+  }
+  op.args = { ...op.args, ...patch }
+  replayEditStack(obj)
+  return { label: `Edit ${op.label}`, data: { id: obj.id, opId } }
+}
+
+function setEditOpEnabled(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = stackObject(state, args)
+  const op = obj.editStack!.ops.find((item) => item.id === readString(args.opId, 'opId'))
+  if (!op) fail('That edit is gone.')
+  op.enabled = readBoolean(args.enabled, 'enabled')
+  replayEditStack(obj)
+  return { label: op.enabled ? `Enable ${op.label}` : `Disable ${op.label}`, data: { id: obj.id, opId: op.id, enabled: op.enabled } }
+}
+
+function removeEditOp(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = stackObject(state, args)
+  const opId = readString(args.opId, 'opId')
+  const next = obj.editStack!.ops.filter((item) => item.id !== opId)
+  if (next.length === obj.editStack!.ops.length) fail('That edit is gone.')
+  obj.editStack!.ops = next
+  if (next.length === 0) {
+    obj.mesh = obj.editStack!.baseMesh
+    delete obj.editStack
+  } else replayEditStack(obj)
+  return { label: 'Remove edit', data: { id: obj.id, opId } }
+}
+
+function bakeEditStackCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const obj = stackObject(state, args)
+  bakeEditStack(obj)
+  return { label: 'Bake edits', data: { id: obj.id } }
+}
+
 export const COMMANDS: CommandDef[] = [
   {
     name: 'create_primitive',
@@ -1569,6 +1629,34 @@ export const COMMANDS: CommandDef[] = [
       properties: { id: idSchema, faceIndex: { type: 'number' }, index: { type: 'number' }, distance: { type: 'number' } },
     },
     run: extrudeFaceCommand,
+  },
+  {
+    name: 'set_edit_op',
+    undoable: true,
+    description: 'Change parameters of one recorded Edit mode operation and replay the object edit stack from its base mesh. Example: {"id":"cube_1","opId":"op_1","width":0.16,"segments":4}.',
+    inputSchema: { type: 'object', required: ['id', 'opId'], properties: { id: idSchema, opId: { type: 'string' } }, additionalProperties: true },
+    run: setEditOp,
+  },
+  {
+    name: 'set_edit_op_enabled',
+    undoable: true,
+    description: 'Enable or disable one recorded edit and replay the stack.',
+    inputSchema: { type: 'object', required: ['id', 'opId', 'enabled'], properties: { id: idSchema, opId: { type: 'string' }, enabled: { type: 'boolean' } } },
+    run: setEditOpEnabled,
+  },
+  {
+    name: 'remove_edit_op',
+    undoable: true,
+    description: 'Remove one recorded edit and replay the remaining stack.',
+    inputSchema: { type: 'object', required: ['id', 'opId'], properties: { id: idSchema, opId: { type: 'string' } } },
+    run: removeEditOp,
+  },
+  {
+    name: 'bake_edit_stack',
+    undoable: true,
+    description: 'Flatten the current mesh and drop the edit stack. Undo restores the stack.',
+    inputSchema: { type: 'object', properties: { id: idSchema } },
+    run: bakeEditStackCommand,
   },
   {
     name: 'begin_model_tool',
