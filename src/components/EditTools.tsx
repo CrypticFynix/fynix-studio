@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { loopFromEdge } from '../core/modelTools.ts'
@@ -56,20 +56,20 @@ export function EditToolBar({ onExtrude, onFill }: { onExtrude: () => void; onFi
     flip: formatChord(keymap.flipNormals),
   }
   return (
-    <div className="flex max-w-[min(920px,calc(100vw-24px))] flex-wrap items-center gap-1" aria-label="Edit tools">
+    <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Edit tools">
       {TOOL_BUTTONS.map((item, index) => {
         const previous = TOOL_BUTTONS[index - 1]
         const pressed = active === item.tool
         return (
-          <span key={item.tool} className="flex items-center gap-1">
-            {previous && previous.group !== item.group && <span className="mx-0.5 h-6 w-px bg-white/20" aria-hidden />}
+          <span key={item.tool} className="flex items-center gap-0.5">
+            {previous && previous.group !== item.group && <span className="mx-0.5 h-5 w-px bg-white/20" aria-hidden />}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   aria-label={item.label}
                   aria-pressed={pressed}
-                  className={`rounded-full border border-white/10 px-2 py-1 text-[11px] ${pressed ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-[#10141bcc] text-[#d5dbe6] hover:bg-white/10'}`}
+                  className={`grid size-8 place-items-center rounded-full ${pressed ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
                   onClick={() => {
                     if (item.tool === 'extrude') onExtrude()
                     else if (item.tool === 'fill') onFill()
@@ -79,7 +79,7 @@ export function EditToolBar({ onExtrude, onFill }: { onExtrude: () => void; onFi
                     else engine.execute('begin_model_tool', { tool: item.tool }, { source: 'human' })
                   }}
                 >
-                  {item.label}
+                  <EditToolIcon tool={item.tool} />
                 </button>
               </TooltipTrigger>
               <TooltipContent>{item.label} ({shortcut[item.tool]})</TooltipContent>
@@ -89,6 +89,104 @@ export function EditToolBar({ onExtrude, onFill }: { onExtrude: () => void; onFi
       })}
     </div>
   )
+}
+
+function EditToolIcon({ tool }: { tool: (typeof TOOL_BUTTONS)[number]['tool'] }) {
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {ICON_PATHS[tool]}
+    </svg>
+  )
+}
+
+const ICON_PATHS: Record<(typeof TOOL_BUTTONS)[number]['tool'], ReactNode> = {
+  extrude: (
+    <>
+      <path d="M3.2 11.2 8 13.4l4.8-2.2L8 9 3.2 11.2Z" />
+      <path d="M3.2 11.2V7.4L8 5.2l4.8 2.2v3.8" />
+      <path d="M8 5.2V2.4" />
+      <path d="M6.4 3.8 8 2.2l1.6 1.6" />
+    </>
+  ),
+  fill: (
+    <>
+      <path d="M3 4.5h10v7H3z" />
+      <path d="M4.4 6h7.2v4H4.4z" fill="currentColor" stroke="none" opacity="0.85" />
+    </>
+  ),
+  knife: (
+    <>
+      <path d="M3 3.5h10v9H3z" />
+      <path d="M4.2 11.2 11.6 4.4" />
+      <path d="M10.2 3.6h2.2v2.2" />
+    </>
+  ),
+  loopCut: (
+    <>
+      <path d="M3 5.2 8 2.8l5 2.4v5.6L8 13.2 3 10.8V5.2Z" />
+      <path d="M3 5.2 8 7.6l5-2.4M8 7.6v5.6" />
+      <path d="M4.2 8.2h7.6" strokeDasharray="1.4 1.2" />
+    </>
+  ),
+  bevel: (
+    <>
+      <path d="M3 13V6.5" />
+      <path d="M6.5 3H13" />
+      <path d="M3 6.5C3 4.2 4.4 3 6.5 3" />
+    </>
+  ),
+  chamfer: (
+    <>
+      <path d="M3 13V7" />
+      <path d="M7 3H13" />
+      <path d="M3 7 7 3" />
+    </>
+  ),
+  inset: (
+    <>
+      <path d="M2.5 2.5h11v11h-11z" />
+      <path d="M5.5 5.5h5v5h-5z" />
+      <path d="M2.5 2.5 5.5 5.5M13.5 2.5 10.5 5.5M2.5 13.5 5.5 10.5M13.5 13.5 10.5 10.5" />
+    </>
+  ),
+  subdivide: (
+    <>
+      <path d="M2.5 2.5h11v11h-11z" />
+      <path d="M8 2.5v11M2.5 8h11" />
+    </>
+  ),
+  merge: (
+    <>
+      <circle cx="3" cy="3.2" r="1.05" />
+      <circle cx="13" cy="3.2" r="1.05" />
+      <circle cx="3" cy="12.8" r="1.05" />
+      <path d="M4.2 4.3 6.6 6.6M11.8 4.3 9.4 6.6M4.2 11.7 6.6 9.4" />
+      <path d="M6.1 5.4 6.7 6.7 5.4 6.2M9.9 5.4 9.3 6.7 10.6 6.2M6.1 10.6 6.7 9.3 5.4 9.8" />
+      <circle cx="8" cy="8" r="1.45" fill="currentColor" stroke="none" />
+    </>
+  ),
+  dissolve: (
+    <>
+      <path d="M2.5 3.5h11v9h-11z" />
+      <path d="M8 3.5v9" strokeDasharray="1.3 1.3" />
+    </>
+  ),
+  bridge: (
+    <>
+      <path d="M2.5 4h4.2M9.3 4h4.2" />
+      <path d="M2.5 12h4.2M9.3 12h4.2" />
+      <path d="M4.6 4v8M11.4 4v8" />
+    </>
+  ),
+  flip: (
+    <>
+      <path d="M2.4 8h11.2" />
+      <path d="M5.2 7.2V3.4" />
+      <path d="M3.8 4.8 5.2 3.3l1.4 1.5" />
+      <path d="M10.8 8.8v3.8" />
+      <path d="M9.4 11.2 10.8 12.7l1.4-1.5" />
+    </>
+  ),
 }
 
 export function ModelToolHud() {
