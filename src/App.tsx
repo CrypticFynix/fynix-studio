@@ -35,6 +35,9 @@ import {
 import { ERROR_TOAST_MS, activeCommandError } from './lib/errorToast.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
 import { beginRevolve } from './lib/revolveSession.ts'
+import { armTransformGesture } from './lib/transformSession.ts'
+import { onTransformGestureKey } from './components/TransformTools.tsx'
+import { isExtruding, getExtrudeMode, setExtrudeMode } from './lib/extrudeSession.ts'
 import { engine } from './studio.ts'
 import { confirmActiveScale, onScaleKey } from './components/GestureTools.tsx'
 import { cancelConstraint } from './lib/constraintSession.ts'
@@ -125,6 +128,15 @@ export default function App() {
         event.preventDefault()
         return
       }
+      if (onTransformGestureKey(event.key)) {
+        event.preventDefault()
+        return
+      }
+      if (isExtruding() && (event.key === 's' || event.key === 'S')) {
+        event.preventDefault()
+        setExtrudeMode(getExtrudeMode() === 'scale' ? 'depth' : 'scale')
+        return
+      }
       const action = matchAction(event, keymap)
       if (!action) return
       if (action === 'undo') {
@@ -178,6 +190,7 @@ export default function App() {
         if (isScaling()) cancelScale()
         const mode = action === 'translate' ? 'translate' : 'rotate'
         engine.execute('set_transform_mode', { mode }, { source: 'human' })
+        if (engine.getScene().selection.length > 0) armTransformGesture(mode)
         return
       }
       if (action === 'constrain') {

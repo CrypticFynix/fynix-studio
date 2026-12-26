@@ -258,7 +258,25 @@ export function onScaleKey(key: string) {
     toggleScaleLock(lower)
     return true
   }
+  if (key === 'Backspace' || key === '-' || key === '.' || /^[0-9]$/.test(key) || key === 'Enter') {
+    return noteScaleTyped(key)
+  }
   return false
+}
+
+let scaleTyped = ''
+function noteScaleTyped(key: string) {
+  if (key === 'Enter') {
+    const value = Number(scaleTyped)
+    scaleTyped = ''
+    if (Number.isFinite(value)) noteScaleDrag({ factor: value, dragging: true })
+    return true
+  }
+  if (key === 'Backspace') scaleTyped = scaleTyped.slice(0, -1)
+  else scaleTyped += key
+  const value = Number(scaleTyped)
+  if (Number.isFinite(value)) noteScaleDrag({ factor: value, dragging: true, label: `Scale ${scaleTyped}` })
+  return true
 }
 
 type PreparedScale = {

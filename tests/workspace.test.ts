@@ -118,7 +118,7 @@ describe('modal extrude', () => {
     })
     updateExtrudeSession({ x: 60, y: 10 }, null)
     const payload = commitExtrudeSession()
-    expect(payload).toEqual({ objectId: 'cube_1', faceIndex: front, distance: expect.any(Number) })
+    expect(payload).toEqual({ objectId: 'cube_1', faceIndex: front, distance: expect.any(Number), scale: 1 })
     expect(payload?.distance).toBeCloseTo(0.5)
     const committed = engine.execute('extrude_face', {
       id: payload!.objectId,

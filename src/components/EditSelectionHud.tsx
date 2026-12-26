@@ -33,6 +33,12 @@ function EditOpBar({ objectId, op, locked }: { objectId: string; op: EditOp; loc
           <button type="button" className="rounded bg-white/10 px-2 py-0.5" disabled={locked} onClick={() => set({ profile: flipBevelProfile(profile) })}>Flip</button>
         </>
       )}
+      {op.tool === 'extrude' && (
+        <>
+          <Field label="Depth" value={num('distance', 0)} step={0.01} disabled={locked} onChange={(distance) => set({ distance })} />
+          <Field label="Scale" value={num('scale', 1)} step={0.05} disabled={locked} onChange={(scale) => set({ scale })} />
+        </>
+      )}
       {(op.tool === 'loopCut' || op.tool === 'subdivide') && <Field label="Cuts" value={num('cuts', 1)} step={1} disabled={locked} onChange={(cuts) => set({ cuts: Math.max(1, Math.round(cuts)) })} />}
       {op.tool === 'loopCut' && <Field label="Slide" value={num('slide', 0.5)} step={0.05} disabled={locked} onChange={(slide) => set({ slide: Math.min(0.95, Math.max(0.05, slide)) })} />}
       {op.tool === 'inset' && (

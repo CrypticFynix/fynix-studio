@@ -84,6 +84,7 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
         item('view-edits', 'Edits', 'set_edit_highlights', null, false, undefined, Boolean(ctx.showEditHighlights)),
         item('frame', 'Frame Selection', 'focus_camera', shortcut(keys, 'frameSelection'), !ctx.hasSelection, { target: 'selection' }),
         item('reset-view', 'Reset View', 'focus_camera', null, false, { preset: 'perspective' }),
+        item('go-origin', 'Go to Origin', 'focus_camera', null, false, { target: 'origin' }),
         item('view-top', 'Top', 'focus_camera', null, false, { preset: 'top' }),
         item('view-front', 'Front', 'focus_camera', null, false, { preset: 'front' }),
         item('view-right', 'Right', 'focus_camera', null, false, { preset: 'right' }),

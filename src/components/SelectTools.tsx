@@ -10,6 +10,12 @@ import { clickSelectMode, marqueeSelectMode, selectThrough } from '../lib/select
 import { gizmoBlocksPicking, isOrbiting } from '../lib/interaction.ts'
 import { isModelToolActive } from '../lib/modelToolSession.ts'
 import { isRevolveActive } from '../lib/revolveSession.ts'
+import { isExtruding } from '../lib/extrudeSession.ts'
+import { isScaling } from '../lib/scaleSession.ts'
+import { isTransformGestureActive } from '../lib/transformSession.ts'
+import { isConstraining } from '../lib/constraintSession.ts'
+import { marqueeAllowed } from '../core/marqueeGate.ts'
+import { faceFrontFacing, sampleVisible } from '../core/occlusion.ts'
 import { engine } from '../studio.ts'
 
 type DragState = {
@@ -82,35 +88,11 @@ export function SelectLayer() {
       if (projected.z < -1 || projected.z > 1) return null
       return { x: (projected.x * 0.5 + 0.5) * size.width, y: (-projected.y * 0.5 + 0.5) * size.height }
     }
-    const visible = (point: Vec3, objectId: string) => {
-      const origin = camera.position
-      const target = new THREE.Vector3(point.x, point.y, point.z)
-      const direction = target.clone().sub(origin).normalize()
-      raycaster.current.set(origin, direction)
-      const scene = engine.getScene()
-      let best: { id: string; distance: number } | null = null
-      for (const object of Object.values(scene.objects)) {
-        if (object.kind !== 'mesh' || !object.mesh || !object.visible) continue
-        const matrix = worldMatrix(scene, object.id)
-        for (const face of object.mesh.faces) {
-          if (face.length < 3) continue
-          for (let i = 1; i < face.length - 1; i += 1) {
-            const a = object.mesh.positions[face[0]]
-            const b = object.mesh.positions[face[i]]
-            const c = object.mesh.positions[face[i + 1]]
-            const va = new THREE.Vector3(a.x, a.y, a.z).applyMatrix4(matrix)
-            const vb = new THREE.Vector3(b.x, b.y, b.z).applyMatrix4(matrix)
-            const vc = new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(matrix)
-            const hit = raycaster.current.ray.intersectTriangle(va, vb, vc, false, new THREE.Vector3())
-            if (!hit) continue
-            const distance = hit.distanceTo(origin)
-            if (!best || distance < best.distance) best = { id: object.id, distance }
-          }
-        }
-      }
-      if (!best) return true
-      const expected = origin.distanceTo(target)
-      return best.id === objectId && best.distance <= expected + 0.04
+    const visible = (point: Vec3, objectId: string, kind: 'vertex' | 'edge' | 'face' | 'object', index: number) => {
+      const origin = { x: camera.position.x, y: camera.position.y, z: camera.position.z }
+      if (!sampleVisible(engine.getScene(), origin, point, objectId)) return false
+      if (kind === 'face' && !faceFrontFacing(engine.getScene(), objectId, index, origin)) return false
+      return true
     }
     const pointer = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect()
@@ -186,6 +168,17 @@ export function SelectLayer() {
       if (event.button !== 0 || isOrbiting() || gizmoBlocksPicking() || isModelToolActive() || isRevolveActive()) return
       if (engine.getView().editorMode === 'draw') return
       const view = engine.getView()
+      const canMarquee = marqueeAllowed({
+        editorMode: view.editorMode,
+        selectTool: view.selectTool,
+        selectArmed: view.selectArmed,
+        modelToolActive: isModelToolActive(),
+        extruding: isExtruding(),
+        scaling: isScaling(),
+        transforming: isTransformGestureActive(),
+        revolving: isRevolveActive(),
+        constraining: isConstraining(),
+      })
       const start = pointer(event)
       const editHit = view.editorMode === 'edit' ? pickEdit(event) : null
       const objectHit = view.editorMode === 'object' ? pickObject(event) : null
@@ -198,7 +191,7 @@ export function SelectLayer() {
         return
       }
       const empty = view.editorMode === 'edit' ? !editHit : !objectHit
-      if (view.selectTool === 'box' || empty) {
+      if (canMarquee && (view.selectTool === 'box' || empty)) {
         drag = { kind: 'marquee', start, current: start, hit: null, preview: [], previewScreen: [] }
         publish()
       }

@@ -8,6 +8,7 @@ import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './Gest
 import { EditToolBar, ModelToolHud, ModelToolLayer } from './EditTools.tsx'
 import { EditSelectionHud } from './EditSelectionHud.tsx'
 import { MarqueeOverlay, SelectLayer, takeSelectGesture } from './SelectTools.tsx'
+import { TransformGestureHud, TransformGestureLayer } from './TransformTools.tsx'
 import { PrimitiveOptionsHud, RevolveOptionsHud } from './ToolOptionsHud.tsx'
 import { clickSelectMode } from '../lib/selectMode.ts'
 import { beginRevolve, isRevolveActive, updateRevolve } from '../lib/revolveSession.ts'
@@ -16,7 +17,7 @@ import { constraintState, subscribeConstraint } from '../lib/constraintSession.t
 import { Ruler } from 'lucide-react'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { markerUsesDepthTest, showCommittedDrawEdges, showSolidObjectEdges } from '../core/drawVisibility.ts'
-import { gridPoseAfterDrawExit, gridVisibility, shouldRestoreGrid } from '../core/studioGrid.ts'
+import { gridFadeDistance, gridPoseAfterDrawExit, gridVisibility, shouldRestoreGrid } from '../core/studioGrid.ts'
 import { markerVisibility, subObjectToolsVisible } from '../core/editMode.ts'
 import { formatChord } from '../core/keymap.ts'
 import { gizmoHandlePolicy } from '../lib/gizmoHandles.ts'
@@ -41,7 +42,11 @@ import {
   beginExtrudeSession,
   consumeExtrudeRequest,
   getExtrudeDistance,
+  getExtrudeMode,
+  getExtrudeScale,
   isExtruding,
+  noteExtrudePointer,
+  setExtrudeMode,
   requestModalExtrude,
   subscribeExtrudeDistance,
   subscribeExtrudeRequest,
@@ -184,6 +189,7 @@ export function Viewport() {
         <ScaleLayer />
         <ModelToolLayer />
         <SelectLayer />
+        <TransformGestureLayer />
         <ViewAxisBridge />
       </Canvas>
       <ExtrudeHud />
@@ -194,6 +200,7 @@ export function Viewport() {
       <PrimitiveOptionsHud />
       <RevolveOptionsHud />
       <MarqueeOverlay />
+      <TransformGestureHud />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -213,6 +220,14 @@ export function Viewport() {
             onClick={() => engine.execute('focus_camera', { target: 'selection' }, { source: 'human' })}
           >
             Focus ({formatChord(keymap.frameSelection)})
+          </button>
+          <button
+            type="button"
+            aria-label="Go to Origin"
+            className="rounded-full border border-white/10 bg-[#10141bcc] px-2.5 py-1 text-[11px] tracking-wide text-[#d5dbe6] backdrop-blur hover:border-[#8ee0c6] hover:text-white"
+            onClick={() => engine.execute('focus_camera', { target: 'origin' }, { source: 'human' })}
+          >
+            Origin
           </button>
         </div>
         <div className="max-w-[46%] rounded-full border border-white/10 bg-[#10141bcc] px-3 py-1 text-right font-mono text-[11px] text-[#c5cedd] backdrop-blur">
@@ -320,7 +335,11 @@ function ShadowCatcher() {
 
 function StudioGrid() {
   const snap = useEngine()
+  const camera = useThree((state) => state.camera)
+  const controls = useThree((state) => state.controls) as { target: THREE.Vector3 } | null
   const visible = gridVisibility(snap.view.editorMode, snap.view.drawPlane).world
+  const distance = controls ? camera.position.distanceTo(controls.target) : camera.position.length()
+  const fadeDistance = gridFadeDistance(distance)
   const ref = useRef<THREE.Mesh>(null)
   useLayoutEffect(() => {
     const mesh = ref.current
@@ -348,7 +367,7 @@ function StudioGrid() {
       sectionSize={Math.max(snap.view.snapTranslation, 0.01) * 4}
       sectionThickness={1.15}
       sectionColor="#46556e"
-      fadeDistance={28}
+      fadeDistance={fadeDistance}
       fadeStrength={1.5}
       infiniteGrid
       side={THREE.DoubleSide}
@@ -361,13 +380,18 @@ function StudioGrid() {
 function ExtrudeHud() {
   const active = useSyncExternalStore(subscribeExtrudeStructure, isExtruding, () => false)
   const distance = useSyncExternalStore(subscribeExtrudeDistance, getExtrudeDistance, () => 0)
+  const scale = useSyncExternalStore(subscribeExtrudeDistance, getExtrudeScale, () => 1)
+  const mode = useSyncExternalStore(subscribeExtrudeStructure, getExtrudeMode, () => 'depth' as const)
   if (!active) return null
   return (
     <div
       data-testid="extrude-hud"
-      className="pointer-events-none absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#f2d7a4]/40 bg-[#1a140c]/90 px-3 py-1.5 font-mono text-[12px] text-[#f2d7a4] shadow-lg backdrop-blur"
+      className="pointer-events-auto absolute bottom-16 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[#f2d7a4]/40 bg-[#1a140c]/95 px-3 py-2 font-mono text-[12px] text-[#f2d7a4] shadow-lg"
     >
-      {formatExtrudeHud(distance)}
+      <span>{formatExtrudeHud(distance)}</span>
+      <span>Scale {scale.toFixed(2)}</span>
+      <button type="button" className={`rounded px-2 py-0.5 ${mode === 'depth' ? 'bg-[#f2d7a4] text-[#1a140c]' : 'bg-white/10'}`} onClick={() => setExtrudeMode('depth')}>Depth</button>
+      <button type="button" className={`rounded px-2 py-0.5 ${mode === 'scale' ? 'bg-[#f2d7a4] text-[#1a140c]' : 'bg-white/10'}`} onClick={() => setExtrudeMode('scale')}>Scale</button>
     </div>
   )
 }
@@ -407,6 +431,7 @@ function ExtrudeController() {
     }
     const onMove = (event: PointerEvent) => {
       pointer.current = localPoint(event)
+      noteExtrudePointer(pointer.current.x)
       if (!isExtruding()) return
       const view = engine.getView()
       const snap = view.gridSnap || event.ctrlKey || event.metaKey ? view.snapTranslation : null
@@ -858,6 +883,22 @@ function SelectionBar() {
             <TooltipTrigger asChild>
               <button
                 type="button"
+                aria-label="Select"
+                aria-pressed={snap.view.selectArmed}
+                className={`grid size-8 place-items-center rounded-full ${snap.view.selectArmed ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => engine.execute('set_select_tool', { tool: 'click' }, { source: 'human' })}
+              >
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+                  <path d="M3 2.5 12.5 8.2 8.4 9.1 7.2 13.4 3 2.5Z" />
+                </svg>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Select — drag empty space to box-select</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
                 aria-label="Object"
                 aria-pressed={snap.view.editorMode === 'object'}
                 className={`grid size-8 place-items-center rounded-full ${snap.view.editorMode === 'object' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
@@ -957,6 +998,18 @@ function SelectionBar() {
           <>
             <div className="h-6 w-px bg-white/20" aria-hidden />
             <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Drawing plane">
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <button
+                  key={axis}
+                  type="button"
+                  aria-label={`Draw axis ${axis.toUpperCase()}`}
+                  aria-pressed={snap.view.drawAxis === axis}
+                  className={`rounded-full px-2 py-1 font-mono text-[11px] ${snap.view.drawAxis === axis ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                  onClick={() => engine.execute('set_draw_plane', { axis }, { source: 'human' })}
+                >
+                  {axis.toUpperCase()}
+                </button>
+              ))}
               {(['XY', 'YZ', 'XZ'] as const).map((plane) => {
                 const active = snap.view.drawPlane?.kind === 'axis' && snap.view.drawPlane.plane === plane
                 return (
@@ -1051,6 +1104,14 @@ function SelectionBar() {
         <ViewModeSwitch />
         <EditHighlightToggle />
         <ViewAxisGizmo />
+        <button
+          type="button"
+          aria-label="Draw axis from view gizmo"
+          className="pointer-events-auto rounded-full border border-white/10 bg-[#10141bcc] px-2 py-1 text-[11px] text-[#d5dbe6] backdrop-blur hover:border-[#8ee0c6]"
+          onClick={() => engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })}
+        >
+          Draw axis
+        </button>
       </div>
     </div>
   )
@@ -1800,6 +1861,11 @@ function ViewAxisGizmo() {
         const y = ((event.clientY - rect.top) / rect.height) * canvas.height
         const hit = nearestAxisEnd(x, y)
         if (!hit) return
+        if (engine.getView().editorMode === 'draw' || event.shiftKey) {
+          const axis = (['x', 'y', 'z'] as const)[hit.axis]
+          engine.execute('set_draw_plane', { axis }, { source: 'human' })
+          return
+        }
         axisViewRequest.direction = axisDirections[hit.axis].clone().multiplyScalar(hit.sign)
       }}
     />
@@ -1992,7 +2058,11 @@ function CameraRig() {
     let toPos = fromPos.clone()
     let toTarget = fromTarget.clone()
     alignOrbitUp(camera, controls, new THREE.Vector3(0, 1, 0))
-    if (request.kind === 'preset') {
+    if (request.kind === 'origin') {
+      const offset = camera.position.clone().sub(controls.target)
+      toTarget = new THREE.Vector3(0, 0, 0)
+      toPos = offset
+    } else if (request.kind === 'preset') {
       const presets = {
         perspective: { position: [5.4, 3.15, 6.7], target: [0, 1.15, 0] },
         top: { position: [0, 11, 0.01], target: [0, 0, 0] },

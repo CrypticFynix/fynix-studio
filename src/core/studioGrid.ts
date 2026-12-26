@@ -44,6 +44,8 @@ export function drawPlaneIsWorldGround(plane: DrawPlane | null) {
  * One grid at a time. Draw mode shows the drawing plane's grid and hides the ground,
  * unless that plane is the ground itself.
  */
+export { gridFadeDistance, gridFadeRatio } from './gridFade.ts'
+
 export function gridVisibility(editorMode: EditorMode, plane: DrawPlane | null): { world: boolean; draw: boolean } {
   if (editorMode !== 'draw' || !plane) return { world: true, draw: false }
   if (drawPlaneIsWorldGround(plane)) return { world: true, draw: false }

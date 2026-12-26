@@ -18,7 +18,7 @@ export type UpdateState = {
   message?: string
 }
 
-export const APP_VERSION = '0.7.19'
+export const APP_VERSION = '0.7.20'
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
 export const UPDATE_READY_MESSAGE = 'Update ready, installs when you close Fynix Studio, or Restart now'
 

@@ -201,7 +201,9 @@ function setDrawPlane(state: AppState, args: Record<string, unknown>): HandlerRe
     drawPlane = { kind: 'face', objectId: obj.id, faceIndex }
     state.scene.selection = [obj.id]
   } else {
-    const plane = args.plane
+    const axis = args.axis === 'x' || args.axis === 'y' || args.axis === 'z' ? args.axis : null
+    const plane = axis === 'x' ? 'YZ' : axis === 'y' ? 'XZ' : axis === 'z' ? 'XY' : args.plane
+    if (axis) state.view.drawAxis = axis
     if (plane !== 'XY' && plane !== 'YZ' && plane !== 'XZ') fail('plane must be XY, YZ, or XZ, or pass objectId and faceIndex.')
     const origin = args.origin && typeof args.origin === 'object'
       ? {
@@ -251,6 +253,7 @@ export const DRAW_COMMANDS: CommandDef[] = [
       type: 'object',
       properties: {
         plane: { type: 'string', enum: AXIS_PLANES },
+        axis: { type: 'string', enum: ['x', 'y', 'z'] },
         origin: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } } },
         objectId: { type: 'string' },
         id: { type: 'string' },

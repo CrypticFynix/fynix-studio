@@ -22,7 +22,7 @@ describe('v0.7.17 app icon', () => {
         linux: { icon: string }
       }
     }
-    expect(pkg.version).toBe('0.7.19')
+    expect(pkg.version).toBe('0.7.20')
     expect(pkg.build.directories).toMatchObject({ output: 'release', buildResources: 'build' })
     expect(pkg.build.files).toEqual(expect.arrayContaining(['build/icon.png', 'build/icon.ico', 'dist/**/*']))
     expect(pkg.build.win.icon).toBe('build/icon.ico')

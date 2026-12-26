@@ -1,4 +1,4 @@
-import { extrudeFace } from './mesh.ts'
+import { extrudeFaceScaled } from './extrudeScale.ts'
 import { fillMesh } from './fill.ts'
 import { finalizeEditedMesh } from './meshCommit.ts'
 import {
@@ -14,7 +14,7 @@ import {
 } from './modelTools.ts'
 import type { EditOp, EditOpTool, EditStack, EditableMesh, SceneObject, SubElementKind, SubSelection, Vec3 } from './types.ts'
 
-const PARAMETRIC = new Set<EditOpTool>(['bevel', 'chamfer', 'loopCut', 'inset', 'subdivide', 'merge'])
+const PARAMETRIC = new Set<EditOpTool>(['bevel', 'chamfer', 'loopCut', 'inset', 'subdivide', 'merge', 'extrude'])
 
 const COMMAND_TOOL: Record<string, EditOpTool> = {
   bevel: 'bevel',
@@ -113,7 +113,7 @@ function applyOp(mesh: EditableMesh, op: EditOp): EditableMesh {
     const mode = args.mode === 'first' || args.mode === 'last' || args.mode === 'distance' ? args.mode : 'center'
     return mergeVertices(mesh, indexList(args.indices), mode, numberOf(args.threshold, 0.001))
   }
-  if (op.tool === 'extrude') return extrudeFace(mesh, numberOf(args.faceIndex, 0), numberOf(args.distance, 0))
+  if (op.tool === 'extrude') return extrudeFaceScaled(mesh, numberOf(args.faceIndex, 0), numberOf(args.distance, 0), numberOf(args.scale, 1))
   if (op.tool === 'fill') {
     return fillMesh(mesh, {
       vertices: Array.isArray(args.vertices) ? indexList(args.vertices) : undefined,
@@ -146,7 +146,7 @@ function resolveArgs(tool: EditOpTool, args: Record<string, unknown>, selection:
     const vertexIndices = Array.isArray(args.indices) ? indexList(args.indices) : mine.filter((item) => item.kind === 'vertex').map((item) => item.index)
     return { indices: vertexIndices, mode: args.mode ?? 'center', threshold: numberOf(args.threshold, 0.001) }
   }
-  if (tool === 'extrude') return { faceIndex: numberOf(args.faceIndex ?? args.index, 0), distance: numberOf(args.distance, 0) }
+  if (tool === 'extrude') return { faceIndex: numberOf(args.faceIndex ?? args.index, 0), distance: numberOf(args.distance, 0), scale: numberOf(args.scale, 1) }
   if (tool === 'fill') {
     const vertices = Array.isArray(args.vertices) ? indexList(args.vertices) : mine.filter((item) => item.kind === 'vertex').map((item) => item.index)
     const edges = Array.isArray(args.edges) ? indexList(args.edges) : mine.filter((item) => item.kind === 'edge').map((item) => item.index)

@@ -30,6 +30,7 @@ import { useKeymap } from '../lib/keybindings.ts'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { confirmDiscardUnsaved, currentWindowTitle, documentName, isDocumentDirty, openDocumentFromDesktop, openDocumentJson, subscribeDocument } from '../lib/documentSession.ts'
+import { armTransformGesture } from '../lib/transformSession.ts'
 import { engine } from '../studio.ts'
 import { MenuBar } from './MenuBar.tsx'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
@@ -97,7 +98,7 @@ export function Toolbar({
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap" title={title}>
             Fynix Studio{openName ? ` — ${openName}` : ''}{dirty ? ' •' : ''}
           </div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.19</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.20</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -131,12 +132,12 @@ export function Toolbar({
         <div className="flex items-center gap-0.5" aria-label="Transform">
           <span className="hidden px-1 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase sm:inline">Transform</span>
           <IconTip label={`Move (${formatChord(keymap.translate)})`}>
-            <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Move (${formatChord(keymap.translate)})`} aria-pressed={mode === 'translate'} onClick={() => engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' })}>
+            <Button variant={mode === 'translate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Move (${formatChord(keymap.translate)})`} aria-pressed={mode === 'translate'} onClick={() => { engine.execute('set_transform_mode', { mode: 'translate' }, { source: 'human' }); if (engine.getScene().selection.length) armTransformGesture('translate') }}>
               <TranslateToolIcon />
             </Button>
           </IconTip>
           <IconTip label={`Rotate (${formatChord(keymap.rotate)})`}>
-            <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Rotate (${formatChord(keymap.rotate)})`} aria-pressed={mode === 'rotate'} onClick={() => engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' })}>
+            <Button variant={mode === 'rotate' ? 'secondary' : 'ghost'} size="icon" aria-label={`Rotate (${formatChord(keymap.rotate)})`} aria-pressed={mode === 'rotate'} onClick={() => { engine.execute('set_transform_mode', { mode: 'rotate' }, { source: 'human' }); if (engine.getScene().selection.length) armTransformGesture('rotate') }}>
               <RotateToolIcon />
             </Button>
           </IconTip>

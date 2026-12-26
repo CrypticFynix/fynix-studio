@@ -176,6 +176,7 @@ export type ViewMode = 'wireframe' | 'solid' | 'rendered'
 export type CameraRequest =
   | { nonce: number; kind: 'preset'; preset: CameraPreset }
   | { nonce: number; kind: 'focus'; ids: string[] }
+  | { nonce: number; kind: 'origin' }
 
 export type PanelName = 'preferences' | 'shortcuts' | 'about'
 export type PanelRequest = { nonce: number; panel: PanelName } | null
@@ -205,6 +206,10 @@ export type ViewState = {
   showEditHighlights: boolean
   /** Click, box marquee, or loop-drag selection. View state, not undone. */
   selectTool: 'click' | 'box' | 'loop'
+  /** True while Select is the active tool. Move, Rotate, and Scale turn this off. */
+  selectArmed: boolean
+  /** Working axis chosen from the view gizmo or the draw bar. */
+  drawAxis: 'x' | 'y' | 'z' | null
 }
 
 export type RevolveParams = {
@@ -357,7 +362,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.19'
+  version: '0.7.20'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]
@@ -391,6 +396,8 @@ export function createInitialView(): ViewState {
     extrudeArm: null,
     showEditHighlights: false,
     selectTool: 'click',
+    selectArmed: true,
+    drawAxis: null,
   }
 }
 

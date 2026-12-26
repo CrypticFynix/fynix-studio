@@ -22,7 +22,8 @@ import { axisFromName, axisFromPoints, profileFromEdgeChain, revolveProfile } fr
 import { DEFAULT_MATERIAL } from './materials.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToMtl, sceneToObj, sceneToStl } from './exportMesh.ts'
-import { buildEditableMesh, collectSelectionVertices, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
+import { buildEditableMesh, collectSelectionVertices, elementVertexIndices, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
+import { extrudeFaceScaled } from './extrudeScale.ts'
 import { deleteSubElements, meshIsEmpty } from './meshEdit.ts'
 import { finalizeEditedMesh } from './meshCommit.ts'
 import { applyConstraint, measureConstraint, type ConstraintTarget } from './constraint.ts'
@@ -608,6 +609,10 @@ function setFlag(state: AppState, args: Record<string, unknown>, key: 'visible' 
 function focusCamera(state: AppState, args: Record<string, unknown>): HandlerResult {
   const presets = ['perspective', 'top', 'front', 'right']
   state.view.cameraNonce += 1
+  if (args.target === 'origin') {
+    state.view.cameraRequest = { nonce: state.view.cameraNonce, kind: 'origin' }
+    return { label: 'Go to origin', data: { target: 'origin' } }
+  }
   if (typeof args.preset === 'string') {
     if (!presets.includes(args.preset)) fail(`Unknown camera preset "${args.preset}".`)
     state.view.cameraRequest = { nonce: state.view.cameraNonce, kind: 'preset', preset: args.preset as 'perspective' }
@@ -742,8 +747,8 @@ function setRevolveParams(state: AppState, args: Record<string, unknown>): Handl
 function modeCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
   const mode = args.mode
   if (mode !== 'translate' && mode !== 'rotate' && mode !== 'scale') fail('Mode must be translate, rotate, or scale.')
-  if (state.view.transformMode === mode) return { silent: true, data: { mode } }
   state.view.transformMode = mode as TransformMode
+  state.view.selectArmed = false
   return { label: `Mode ${mode}`, data: { mode } }
 }
 
@@ -903,7 +908,8 @@ function extrudeFaceCommand(state: AppState, args: Record<string, unknown>): Han
   const origin = faceCenter(obj.mesh!, faceIndex)
   const normal = faceNormal(obj.mesh!, faceIndex)
   try {
-    obj.mesh = finalizeEditedMesh(extrudeFace(obj.mesh!, faceIndex, distance))
+    const scale = typeof args.scale === 'number' && Number.isFinite(args.scale) ? args.scale : 1
+    obj.mesh = finalizeEditedMesh(extrudeFaceScaled(obj.mesh!, faceIndex, distance, scale))
   } catch (error) {
     fail(error instanceof Error ? error.message : 'Could not extrude that face.')
   }
@@ -1420,7 +1426,7 @@ export const COMMANDS: CommandDef[] = [
         preset: { type: 'string', enum: ['perspective', 'top', 'front', 'right'] },
         id: idSchema,
         ids: { type: 'array', items: { type: 'string' } },
-        target: { type: 'string', enum: ['selection', 'all'] },
+        target: { type: 'string', enum: ['selection', 'all', 'origin'] },
       },
     },
     run: focusCamera,
@@ -1738,7 +1744,7 @@ export const COMMANDS: CommandDef[] = [
     inputSchema: {
       type: 'object',
       required: ['id', 'faceIndex', 'distance'],
-      properties: { id: idSchema, faceIndex: { type: 'number' }, index: { type: 'number' }, distance: { type: 'number' } },
+      properties: { id: idSchema, faceIndex: { type: 'number' }, index: { type: 'number' }, distance: { type: 'number' }, scale: { type: 'number' } },
     },
     run: extrudeFaceCommand,
   },
@@ -1863,6 +1869,7 @@ export const COMMANDS: CommandDef[] = [
       const tool = args.tool
       if (tool !== 'click' && tool !== 'box' && tool !== 'loop') fail('tool must be click, box, or loop.')
       state.view.selectTool = tool
+      state.view.selectArmed = true
       return { label: `Select ${tool}`, data: { tool } }
     },
   },

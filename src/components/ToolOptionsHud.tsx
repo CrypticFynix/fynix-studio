@@ -1,15 +1,16 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { useEngine } from '../hooks/useEngine.ts'
 import { GEOMETRY_FIELDS, defaultGeometry } from '../core/geometry.ts'
 import { isModelToolActive } from '../lib/modelToolSession.ts'
+import { isExtruding, subscribeExtrudeStructure } from '../lib/extrudeSession.ts'
 import { editOpIdForSelection } from '../core/editGeometry.ts'
 import { engine } from '../studio.ts'
 import { cancelRevolve, revolveSession, subscribeRevolve, updateRevolve } from '../lib/revolveSession.ts'
-import { useSyncExternalStore } from 'react'
 
 export function PrimitiveOptionsHud() {
   const snap = useEngine()
-  if (isModelToolActive()) return null
+  const extruding = useSyncExternalStore(subscribeExtrudeStructure, isExtruding, () => false)
+  if (isModelToolActive() || extruding) return null
   const sub = snap.scene.subSelection
   const selectedId = snap.scene.selection[snap.scene.selection.length - 1]
   const object = selectedId ? snap.scene.objects[selectedId] : undefined

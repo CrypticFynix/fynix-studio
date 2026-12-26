@@ -13,7 +13,7 @@ export function confirmExtrude() {
   blockPickingBriefly()
   const result = engine.execute(
     'extrude_face',
-    { id: payload.objectId, faceIndex: payload.faceIndex, distance: tidy(payload.distance) },
+    { id: payload.objectId, faceIndex: payload.faceIndex, distance: tidy(payload.distance), scale: tidy(payload.scale ?? 1) },
     { source: 'human' },
   )
   if (!result.ok) restoreLiveMesh(payload.objectId)

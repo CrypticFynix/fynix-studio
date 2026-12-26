@@ -1,5 +1,6 @@
 import { projectExtrudeDistance } from '../core/extrude.ts'
 import { extrudeFace, faceNormal } from '../core/mesh.ts'
+import { extrudeFaceScaled } from '../core/extrudeScale.ts'
 import type { EditableMesh, Vec3 } from '../core/types.ts'
 import { pushLiveMesh, restoreLiveMesh } from './liveMesh.ts'
 
@@ -7,6 +8,7 @@ export type ExtrudeCommit = {
   objectId: string
   faceIndex: number
   distance: number
+  scale: number
 }
 
 type Session = {
@@ -18,6 +20,9 @@ type Session = {
   startPointer: { x: number; y: number }
   normal: Vec3
   capStart: number
+  mode: 'depth' | 'scale'
+  scale: number
+  scaleStart: number
 }
 
 type Request = { objectId: string; faceIndex: number }
@@ -114,6 +119,9 @@ export function beginExtrudeSession(input: {
     startPointer: input.startPointer,
     normal: faceNormal(input.baseMesh, input.faceIndex),
     capStart: input.baseMesh.positions.length,
+    mode: 'depth',
+    scale: 1,
+    scaleStart: 0,
   }
   preview = previewMesh
   pushLiveMesh(input.objectId, previewMesh)
@@ -123,13 +131,53 @@ export function beginExtrudeSession(input: {
 
 export function updateExtrudeSession(pointer: { x: number; y: number }, snap: number | null) {
   if (!session) return
+  if (session.mode === 'scale') {
+    const delta = pointer.x - session.scaleStart
+    const scale = Math.max(0.05, 1 + delta / 120)
+    if (Math.abs(scale - session.scale) < 1e-4) return
+    session.scale = scale
+    preview = extrudeFaceScaled(session.baseMesh, session.faceIndex, session.distance, scale)
+    pushLiveMesh(session.objectId, preview)
+    emitDistance()
+    return
+  }
   const delta = { x: pointer.x - session.startPointer.x, y: pointer.y - session.startPointer.y }
   const distance = projectExtrudeDistance(delta, session.normalPixels, snap)
   if (Math.abs(distance - session.distance) < 1e-6) return
   session.distance = distance
-  preview = extrudeFace(session.baseMesh, session.faceIndex, distance)
+  preview = extrudeFaceScaled(session.baseMesh, session.faceIndex, distance, session.scale)
   pushLiveMesh(session.objectId, preview)
   emitDistance()
+}
+
+let lastPointerX = 0
+
+export function noteExtrudePointer(x: number) {
+  lastPointerX = x
+}
+
+export function setExtrudeMode(mode: 'depth' | 'scale', pointerX = lastPointerX) {
+  if (!session) return
+  session.mode = mode
+  if (mode === 'scale') session.scaleStart = pointerX - (session.scale - 1) * 120
+  emitStructure()
+  emitDistance()
+}
+
+export function setExtrudeScale(scale: number) {
+  if (!session) return
+  session.scale = Math.max(0.05, scale)
+  preview = extrudeFaceScaled(session.baseMesh, session.faceIndex, session.distance, session.scale)
+  pushLiveMesh(session.objectId, preview)
+  emitDistance()
+}
+
+export function getExtrudeScale() {
+  return session?.scale ?? 1
+}
+
+export function getExtrudeMode() {
+  return session?.mode ?? 'depth'
 }
 
 export function cancelExtrudeSession() {
@@ -145,7 +193,7 @@ export function cancelExtrudeSession() {
 
 export function commitExtrudeSession(): ExtrudeCommit | null {
   if (!session) return null
-  const payload = { objectId: session.objectId, faceIndex: session.faceIndex, distance: session.distance }
+  const payload = { objectId: session.objectId, faceIndex: session.faceIndex, distance: session.distance, scale: session.scale }
   session = null
   preview = null
   emitStructure()
