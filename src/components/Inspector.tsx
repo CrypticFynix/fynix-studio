@@ -1,7 +1,6 @@
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { GEOMETRY_FIELDS, defaultGeometry } from '../core/geometry.ts'
 import { MATERIAL_PRESETS, PRESET_NAMES } from '../core/materials.ts'
 import { summarize } from '../core/summary.ts'
 import { isAncestor } from '../core/graph.ts'
@@ -107,7 +106,6 @@ function ObjectTab({ object, live, childCount }: { object: SceneObject; live: nu
         <Vec3Fields label="Rotation" value={transform.rotation} step={1} disabled={object.locked} onPreview={(axis, next) => preview(object.id, 'rotation', axis, next)} onCommit={(axis, next) => commitTransform(object.id, 'rotation', axis, next)} />
         <Vec3Fields label="Scale" value={transform.scale} step={0.05} min={0.001} max={1000} disabled={object.locked} onPreview={(axis, next) => preview(object.id, 'scale', axis, next)} onCommit={(axis, next) => commitTransform(object.id, 'scale', axis, next)} />
       </Section>
-      {object.kind === 'mesh' && object.geometry && <GeometryGroups object={object} />}
       {object.kind === 'mesh' && (
         <Group title="Rotation point">
           <p className="text-[10px] leading-4 text-muted-foreground">Local offset from the center. Rotation and scale use this point. The geometry stays put.</p>
@@ -153,64 +151,6 @@ function ObjectTab({ object, live, childCount }: { object: SceneObject; live: nu
         </label>
         {object.kind === 'group' && <p className="text-[11px] text-muted-foreground">{childCount} children</p>}
       </Section>
-    </div>
-  )
-}
-
-function GeometryGroups({ object }: { object: SceneObject }) {
-  if (!object.geometry || !object.primitive) return null
-  const fields = GEOMETRY_FIELDS[object.geometry.type]
-  const sizes = fields.filter((field) => !field.integer)
-  const segments = fields.filter((field) => field.integer)
-  const defaults = defaultGeometry(object.primitive)
-  const record = object.geometry as unknown as Record<string, number>
-  const defaultsRecord = defaults as unknown as Record<string, number>
-  const reset = (key: string, integer: boolean) => {
-    const value = defaultsRecord[key]
-    engine.execute('set_geometry_params', { id: object.id, [key]: integer ? Math.round(value) : value }, { source: 'human' })
-  }
-  return (
-    <div className="space-y-3">
-      <Group title="Size">
-        {sizes.map((field) => (
-          <div key={field.key} className="flex items-center gap-1">
-            <div className="min-w-0 flex-1">
-              <NumericField
-                wide
-                label={field.label}
-                value={record[field.key] ?? 0}
-                step={field.step}
-                min={field.min}
-                max={field.max}
-                disabled={object.locked}
-                onCommit={(value) => engine.execute('set_geometry_params', { id: object.id, [field.key]: value }, { source: 'human', coalesceKey: `geo:${object.id}:${field.key}` })}
-              />
-            </div>
-            <ResetButton label={field.label} disabled={object.locked} onClick={() => reset(field.key, false)} />
-          </div>
-        ))}
-      </Group>
-      {segments.length > 0 && (
-        <Group title="Segments">
-          {segments.map((field) => (
-            <div key={field.key} className="flex items-center gap-1">
-              <div className="min-w-0 flex-1">
-                <NumericField
-                  wide
-                  label={field.label}
-                  value={record[field.key] ?? 0}
-                  step={field.step}
-                  min={field.min}
-                  max={field.max}
-                  disabled={object.locked}
-                  onCommit={(value) => engine.execute('set_geometry_params', { id: object.id, [field.key]: Math.round(value) }, { source: 'human', coalesceKey: `geo:${object.id}:${field.key}` })}
-                />
-              </div>
-              <ResetButton label={field.label} disabled={object.locked} onClick={() => reset(field.key, true)} />
-            </div>
-          ))}
-        </Group>
-      )}
     </div>
   )
 }

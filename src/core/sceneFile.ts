@@ -146,6 +146,19 @@ function parseObject(entry: unknown, index: number): SceneObject {
     createdIndex,
   }
   if (record.kind === 'group') return base
+  if (record.revolve && typeof record.revolve === 'object') {
+    base.revolve = record.revolve as SceneObject['revolve']
+  }
+  if ((typeof record.primitive !== 'string' || !PRIMITIVE_TYPES.includes(record.primitive as PrimitiveType)) && record.mesh) {
+    const materialInput = record.material
+    if (!materialInput || typeof materialInput !== 'object' || Array.isArray(materialInput)) {
+      fail(`Mesh "${record.id}" is missing a material.`)
+    }
+    base.material = resolveMaterial(materialInput as Record<string, unknown>)
+    base.mesh = parseMesh(record.mesh, record.id) ?? undefined
+    if (isVec3(record.pivot)) base.pivot = { x: record.pivot.x, y: record.pivot.y, z: record.pivot.z }
+    return base
+  }
   if (typeof record.primitive !== 'string' || !PRIMITIVE_TYPES.includes(record.primitive as PrimitiveType)) {
     fail(`Mesh "${record.id}" has an unknown primitive.`)
   }

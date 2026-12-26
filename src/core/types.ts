@@ -145,6 +145,8 @@ export type SceneObject = {
   pivot?: Vec3
   /** Present only after an Edit mode operation. Replay starts from baseMesh. */
   editStack?: EditStack
+  /** Live lathe parameters. Changing them rebuilds the mesh. */
+  revolve?: RevolveParams
   /** Runtime map of mesh elements created by recorded edits. Not saved. */
   editOwners?: EditOwners
   createdIndex: number
@@ -201,6 +203,19 @@ export type ViewState = {
   extrudeArm: ExtrudeArm
   /** Highlight geometry created by recorded edits. Off by default. View state, not undone. */
   showEditHighlights: boolean
+  /** Click, box marquee, or loop-drag selection. View state, not undone. */
+  selectTool: 'click' | 'box' | 'loop'
+}
+
+export type RevolveParams = {
+  profile: Vec3[]
+  axisOrigin: Vec3
+  axisDirection: Vec3
+  angle: number
+  steps: number
+  capEnds: boolean
+  flipNormals: boolean
+  mergeAxis: boolean
 }
 
 export type EditOpTool = 'bevel' | 'chamfer' | 'loopCut' | 'inset' | 'subdivide' | 'merge' | 'extrude' | 'fill' | 'dissolve' | 'bridge' | 'flipNormals' | 'knife'
@@ -375,6 +390,7 @@ export function createInitialView(): ViewState {
     panelRequest: null,
     extrudeArm: null,
     showEditHighlights: false,
+    selectTool: 'click',
   }
 }
 

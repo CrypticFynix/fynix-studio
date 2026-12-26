@@ -17,7 +17,9 @@ import {
   subdivideCommand,
 } from './modelCommands.ts'
 import { enterDrawMode } from './drawSession.ts'
-import { listedSubSelections, replaceSubSelection, toggleSubSelection } from './selection.ts'
+import { addSubSelection, applySubSelectionList, listedSubSelections, removeSubSelection, replaceSubSelection, toggleSubSelection } from './selection.ts'
+import { axisFromName, axisFromPoints, profileFromEdgeChain, revolveProfile } from './revolve.ts'
+import { DEFAULT_MATERIAL } from './materials.ts'
 import { sceneToFbx } from './exportFbx.ts'
 import { sceneToGltf, sceneToMtl, sceneToObj, sceneToStl } from './exportMesh.ts'
 import { buildEditableMesh, collectSelectionVertices, elementVertexIndices, extrudeFace, faceCenter, faceNormal, meshEdges, moveVertices, transformSelection, transformSubElement } from './mesh.ts'
@@ -406,9 +408,14 @@ function setGeometry(state: AppState, args: Record<string, unknown>): HandlerRes
     if (previousFaces && previousFaces.length === rebuilt.faces.length) {
       rebuilt.faceMaterials = previousFaces.map((item) => (item ? cloneMaterial(item) : null))
     }
-    obj.mesh = rebuilt
-    delete obj.editStack
-    delete obj.editOwners
+    if (obj.editStack) {
+      obj.editStack.baseMesh = rebuilt
+      replayEditStack(obj)
+      refreshEditOwners(obj)
+    } else {
+      obj.mesh = rebuilt
+      delete obj.editOwners
+    }
     if (state.scene.subSelection?.objectId === id) replaceSubSelection(state.scene, null)
   }
   return { data: { ids }, label: 'Edit geometry' }
@@ -658,6 +665,80 @@ function loadPreset(state: AppState, args: Record<string, unknown>): HandlerResu
   }
 }
 
+function readProfile(value: unknown): Vec3[] {
+  if (!Array.isArray(value) || value.length < 2) fail('A revolve profile needs at least two points.')
+  return value.map((point, index) => {
+    if (!point || typeof point !== 'object') fail(`profile[${index}] must be a point.`)
+    const record = point as Vec3
+    if (![record.x, record.y, record.z].every((n) => typeof n === 'number' && Number.isFinite(n))) fail(`profile[${index}] must be a point.`)
+    return { x: record.x, y: record.y, z: record.z }
+  })
+}
+
+function revolveCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
+  let profile = Array.isArray(args.profile) ? readProfile(args.profile) : []
+  if (profile.length < 2) {
+    const id = typeof args.id === 'string' ? args.id : state.scene.selection[state.scene.selection.length - 1]
+    const obj = id ? state.scene.objects[id] : undefined
+    if (!obj?.mesh) fail('Select a profile curve or pass profile points.')
+    const edges = listedSubSelections(state.scene).filter((item) => item.objectId === obj.id && item.kind === 'edge').map((item) => item.index)
+    profile = edges.length > 0 ? profileFromEdgeChain(obj.mesh, edges) : (obj.mesh.wires?.[0] ?? []).map((index) => obj.mesh!.positions[index])
+    if (profile.length < 2 && obj.mesh.faces[0]) profile = obj.mesh.faces[0].map((index) => obj.mesh!.positions[index])
+  }
+  if (profile.length < 2) fail('Select a profile curve or pass profile points.')
+  const axis = args.axisA && args.axisB
+    ? axisFromPoints(args.axisA as Vec3, args.axisB as Vec3)
+    : axisFromName(args.axis === 'x' || args.axis === 'z' ? args.axis : 'y')
+  const params = {
+    profile,
+    axisOrigin: axis.origin,
+    axisDirection: axis.direction,
+    angle: typeof args.angle === 'number' ? args.angle : 360,
+    steps: typeof args.steps === 'number' ? Math.round(args.steps) : 32,
+    capEnds: args.capEnds !== false,
+    flipNormals: args.flipNormals === true,
+    mergeAxis: args.mergeAxis !== false,
+  }
+  const mesh = revolveProfile(profile, axis, params)
+  const reserved = new Set(Object.keys(state.scene.objects))
+  const id = takeAutoId(reserved, 'revolve')
+  const object: SceneObject = {
+    id,
+    name: prettyName(id),
+    kind: 'mesh',
+    parentId: null,
+    visible: true,
+    locked: false,
+    transform: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+    material: { ...DEFAULT_MATERIAL },
+    mesh,
+    revolve: params,
+    createdIndex: state.scene.nextIndex,
+  }
+  state.scene.nextIndex += 1
+  state.scene.objects[id] = object
+  state.scene.selection = [id]
+  replaceSubSelection(state.scene, null)
+  return { data: { id, vertexCount: mesh.positions.length, faceCount: mesh.faces.length }, label: `Revolve ${object.name}` }
+}
+
+function setRevolveParams(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const id = typeof args.id === 'string' ? args.id : state.scene.selection[state.scene.selection.length - 1]
+  if (!id || !state.scene.objects[id]?.revolve) fail('Select a revolve object.')
+  const obj = state.scene.objects[id]
+  const current = obj.revolve!
+  obj.revolve = {
+    ...current,
+    angle: typeof args.angle === 'number' ? args.angle : current.angle,
+    steps: typeof args.steps === 'number' ? Math.round(args.steps) : current.steps,
+    capEnds: typeof args.capEnds === 'boolean' ? args.capEnds : current.capEnds,
+    flipNormals: typeof args.flipNormals === 'boolean' ? args.flipNormals : current.flipNormals,
+    mergeAxis: typeof args.mergeAxis === 'boolean' ? args.mergeAxis : current.mergeAxis,
+  }
+  obj.mesh = revolveProfile(obj.revolve.profile, { origin: obj.revolve.axisOrigin, direction: obj.revolve.axisDirection }, obj.revolve)
+  return { data: { id }, label: 'Edit revolve' }
+}
+
 function modeCommand(state: AppState, args: Record<string, unknown>): HandlerResult {
   const mode = args.mode
   if (mode !== 'translate' && mode !== 'rotate' && mode !== 'scale') fail('Mode must be translate, rotate, or scale.')
@@ -685,18 +766,26 @@ function selectSubElement(state: AppState, args: Record<string, unknown>): Handl
   const obj = lookupMesh(state, readString(args.id, 'id'), false)
   const kind = args.kind
   if (kind !== 'vertex' && kind !== 'edge' && kind !== 'face') fail('kind must be vertex, edge, or face.')
-  const index = readNumber(args.index ?? args.faceIndex, 'index')
   const count = kind === 'vertex'
     ? obj.mesh!.positions.length
     : kind === 'edge'
       ? meshEdges(obj.mesh!).length
       : obj.mesh!.faces.length
-  if (!Number.isInteger(index) || index < 0 || index >= count) fail(`${kind} #${index} is outside 0..${count - 1}.`)
+  const indices = Array.isArray(args.indices) ? args.indices.map((value, i) => readNumber(value, `indices[${i}]`)) : null
+  const index = indices ? indices[indices.length - 1] ?? 0 : readNumber(args.index ?? args.faceIndex, 'index')
+  const check = indices ?? [index]
+  for (const value of check) {
+    if (!Number.isInteger(value) || value < 0 || value >= count) fail(`${kind} #${value} is outside 0..${count - 1}.`)
+  }
   state.scene.selection = [obj.id]
   const item = { objectId: obj.id, kind, index } as const
-  if (args.mode === 'toggle') toggleSubSelection(state.scene, item)
+  if (indices) {
+    applySubSelectionList(state.scene, obj.id, kind, indices, args.mode)
+  } else if (args.mode === 'toggle') toggleSubSelection(state.scene, item)
+  else if (args.mode === 'add') addSubSelection(state.scene, item)
+  else if (args.mode === 'remove') removeSubSelection(state.scene, item)
   else if (args.mode == null || args.mode === 'replace') replaceSubSelection(state.scene, item)
-  else fail('mode must be replace or toggle.')
+  else fail('mode must be replace, add, remove, or toggle.')
   state.view.editorMode = 'edit'
   state.view.editTargetId = obj.id
   if (state.view.selectionMode === 'object') state.view.selectionMode = kind
@@ -1176,7 +1265,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'select_object',
     undoable: false,
-    description: 'Change the selection. mode is replace (default), add, remove, toggle, or clear. target "all" or "none" selects everything or nothing. Selection is not undoable.',
+    description: 'Change the selection. mode is replace (default), add, remove, toggle, or clear. Ctrl-click toggles. Marquee uses add with Ctrl and remove with Ctrl+Alt. target "all" or "none" selects everything or nothing. Selection is not undoable.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1588,7 +1677,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'select_sub_element',
     undoable: false,
-    description: 'Select one vertex, edge, or face by zero-based index. Also selects the owning object. Pass clear true to drop the sub-selection. mode toggle (Shift-click) adds or removes that element so Fill can use several vertices or a loop of edges. Edge indices come from the mesh edge list in face-walk order.',
+    description: 'Select one vertex, edge, or face by zero-based index. Also selects the owning object. Pass clear true to drop the sub-selection. mode toggle (Ctrl-click) adds or removes that element so Fill can use several vertices or a loop of edges. Edge indices come from the mesh edge list in face-walk order.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1596,7 +1685,8 @@ export const COMMANDS: CommandDef[] = [
         kind: { type: 'string', enum: ['vertex', 'edge', 'face'] },
         index: { type: 'number' },
         clear: { type: 'boolean' },
-        mode: { type: 'string', enum: ['replace', 'toggle'] },
+        indices: { type: 'array', items: { type: 'integer' } },
+        mode: { type: 'string', enum: ['replace', 'add', 'remove', 'toggle'] },
       },
     },
     run: selectSubElement,
@@ -1763,6 +1853,46 @@ export const COMMANDS: CommandDef[] = [
     description: 'Flip winding on selected faces, or on every face when none are selected.',
     inputSchema: { type: 'object', properties: { id: idSchema, kind: { type: 'string' }, indices: { type: 'array', items: { type: 'integer' } } } },
     run: flipCommand,
+  },
+  {
+    name: 'set_select_tool',
+    undoable: false,
+    description: 'Choose click, box, or loop selection. View state, not undone.',
+    inputSchema: { type: 'object', required: ['tool'], properties: { tool: { type: 'string', enum: ['click', 'box', 'loop'] } } },
+    run: (state, args) => {
+      const tool = args.tool
+      if (tool !== 'click' && tool !== 'box' && tool !== 'loop') fail('tool must be click, box, or loop.')
+      state.view.selectTool = tool
+      return { label: `Select ${tool}`, data: { tool } }
+    },
+  },
+  {
+    name: 'revolve',
+    undoable: true,
+    description: 'Spin a profile around an axis into one mesh. Profile points are {x,y,z}. Axis can be two points, an edge, or X/Y/Z through the origin. Angle defaults to 360. Steps default to 32.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        profile: { type: 'array' },
+        axis: { type: 'string', enum: ['x', 'y', 'z'] },
+        axisA: vec3,
+        axisB: vec3,
+        angle: { type: 'number' },
+        steps: { type: 'number' },
+        capEnds: { type: 'boolean' },
+        flipNormals: { type: 'boolean' },
+        mergeAxis: { type: 'boolean' },
+      },
+    },
+    run: revolveCommand,
+  },
+  {
+    name: 'set_revolve_params',
+    undoable: true,
+    description: 'Retune a live revolve: angle, steps, capEnds, flipNormals, mergeAxis.',
+    inputSchema: { type: 'object', properties: { id: idSchema, angle: { type: 'number' }, steps: { type: 'number' }, capEnds: { type: 'boolean' }, flipNormals: { type: 'boolean' }, mergeAxis: { type: 'boolean' } } },
+    run: setRevolveParams,
   },
   ...DRAW_COMMANDS,
 ]

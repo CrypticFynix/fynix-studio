@@ -34,6 +34,7 @@ import {
 } from './lib/panelLayout.ts'
 import { ERROR_TOAST_MS, activeCommandError } from './lib/errorToast.ts'
 import { cn, isTypingTarget } from './lib/utils.ts'
+import { beginRevolve } from './lib/revolveSession.ts'
 import { engine } from './studio.ts'
 import { confirmActiveScale, onScaleKey } from './components/GestureTools.tsx'
 import { cancelConstraint } from './lib/constraintSession.ts'
@@ -182,6 +183,16 @@ export default function App() {
       if (action === 'constrain') {
         event.preventDefault()
         engine.execute('begin_constraint', {}, { source: 'human' })
+        return
+      }
+      if (action === 'revolve') {
+        event.preventDefault()
+        const scene = engine.getScene()
+        const id = scene.selection[scene.selection.length - 1]
+        const object = id ? scene.objects[id] : undefined
+        const profile = object?.mesh?.wires?.[0]?.map((index) => object.mesh!.positions[index]) ?? []
+        if (profile.length < 2) engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
+        beginRevolve(profile)
         return
       }
       if (action === 'bevel' || action === 'chamfer' || action === 'loopCut' || action === 'inset' || action === 'knife' || action === 'subdivide' || action === 'merge') {

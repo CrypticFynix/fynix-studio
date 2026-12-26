@@ -34,6 +34,7 @@ export type ActionId =
   | 'dissolve'
   | 'bridge'
   | 'flipNormals'
+  | 'revolve'
 
 export type Chord = {
   key: string
@@ -89,6 +90,7 @@ export const ACTION_IDS: ActionId[] = [
   'dissolve',
   'bridge',
   'flipNormals',
+  'revolve',
 ]
 
 export const ACTION_LABELS: Record<ActionId, string> = {
@@ -127,6 +129,7 @@ export const ACTION_LABELS: Record<ActionId, string> = {
   dissolve: 'Dissolve',
   bridge: 'Bridge',
   flipNormals: 'Flip normals',
+  revolve: 'Revolve a profile',
 }
 
 const chord = (key: string, mod = false, shift = false, alt = false): Chord => ({ key, mod, shift, alt })
@@ -168,6 +171,7 @@ export function defaultKeymap(): Keymap {
     dissolve: chord('x'),
     bridge: chord('j'),
     flipNormals: chord('q'),
+    revolve: chord('v'),
   }
 }
 

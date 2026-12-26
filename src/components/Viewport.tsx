@@ -7,6 +7,11 @@ import { DrawLayer } from './DrawMode.tsx'
 import { ConstraintLayer, ConstraintPanel, ScaleLayer, ScalePanel } from './GestureTools.tsx'
 import { EditToolBar, ModelToolHud, ModelToolLayer } from './EditTools.tsx'
 import { EditSelectionHud } from './EditSelectionHud.tsx'
+import { MarqueeOverlay, SelectLayer, takeSelectGesture } from './SelectTools.tsx'
+import { PrimitiveOptionsHud, RevolveOptionsHud } from './ToolOptionsHud.tsx'
+import { clickSelectMode } from '../lib/selectMode.ts'
+import { beginRevolve, isRevolveActive, updateRevolve } from '../lib/revolveSession.ts'
+import { profileFromEdgeChain } from '../core/revolve.ts'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { Ruler } from 'lucide-react'
 import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
@@ -121,6 +126,7 @@ export function Viewport() {
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
           if (isExtruding() || gizmoBlocksPicking() || takeSubPick() || engine.getView().editorMode === 'draw') return
+          if (engine.getView().selectTool === 'box') return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -177,6 +183,7 @@ export function Viewport() {
         <ConstraintLayer />
         <ScaleLayer />
         <ModelToolLayer />
+        <SelectLayer />
         <ViewAxisBridge />
       </Canvas>
       <ExtrudeHud />
@@ -184,6 +191,9 @@ export function Viewport() {
       <ScalePanel />
       <ModelToolHud />
       <EditSelectionHud />
+      <PrimitiveOptionsHud />
+      <RevolveOptionsHud />
+      <MarqueeOverlay />
       <SelectionBar />
       <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-end justify-between gap-3 px-3">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -638,15 +648,15 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           }}
           onClick={(event) => {
             event.stopPropagation()
-            if (gizmoBlocksPicking() || isExtruding()) return
+            if (gizmoBlocksPicking() || isExtruding() || takeSelectGesture()) return
             if (snap.view.editorMode === 'draw') return
             if (snap.view.editorMode === 'object') {
-              engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+              engine.execute('select_object', { id: object.id, mode: clickSelectMode(event) }, { source: 'human' })
               return
             }
             if (object.id !== snap.view.editTargetId) return
             const hit = pickAt(event, object, ref.current, camera, size, snap.view.selectionMode)
-            if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+            if (hit) engine.execute('select_sub_element', { id: object.id, kind: hit.kind, index: hit.index, mode: clickSelectMode(event) }, { source: 'human' })
           }}
           onDoubleClick={(event) => {
             event.stopPropagation()
@@ -694,7 +704,7 @@ function SceneNode({ object, children }: { object: SceneObject; children: ReactN
           onClick={(event) => {
             event.stopPropagation()
             if (snap.view.editorMode !== 'object') return
-            engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+            engine.execute('select_object', { id: object.id, mode: clickSelectMode(event) }, { source: 'human' })
           }}
         >
           <lineBasicMaterial
@@ -798,6 +808,24 @@ function projectToScreen(camera: THREE.Camera, point: Vec3, size: { width: numbe
   }
 }
 
+function startRevolveFromSelection() {
+  const scene = engine.getScene()
+  const id = scene.selection[scene.selection.length - 1]
+  const object = id ? scene.objects[id] : undefined
+  let profile = object?.mesh?.wires?.[0]?.map((index) => object.mesh!.positions[index]) ?? []
+  if (profile.length < 2 && object?.mesh) {
+    const edges = (scene.subSelections ?? []).filter((item) => item.objectId === object.id && item.kind === 'edge').map((item) => item.index)
+    if (edges.length > 0) profile = profileFromEdgeChain(object.mesh, edges)
+    else if (object.mesh.faces[0]) profile = object.mesh.faces[0].map((index) => object.mesh!.positions[index])
+  }
+  if (profile.length < 2) {
+    engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
+    beginRevolve([])
+    return
+  }
+  beginRevolve(profile)
+}
+
 function SelectionBar() {
   const snap = useEngine()
   const keymap = useKeymap()
@@ -872,6 +900,58 @@ function SelectionBar() {
             <TooltipContent>Draw ({formatChord(keymap.drawMode)})</TooltipContent>
           </Tooltip>
           <ConstraintToolButton />
+        </div>
+        <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#10141bcc] p-1 backdrop-blur" aria-label="Selection tools">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Box Select"
+                aria-pressed={snap.view.selectTool === 'box'}
+                className={`grid size-8 place-items-center rounded-full ${snap.view.selectTool === 'box' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => engine.execute('set_select_tool', { tool: snap.view.selectTool === 'box' ? 'click' : 'box' }, { source: 'human' })}
+              >
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+                  <rect x="2.5" y="3.5" width="11" height="9" strokeDasharray="2 1.4" />
+                </svg>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Box Select — drag a rectangle. Shift selects through. Ctrl adds.</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Loop Select"
+                aria-pressed={snap.view.selectTool === 'loop'}
+                className={`grid size-8 place-items-center rounded-full ${snap.view.selectTool === 'loop' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
+                onClick={() => engine.execute('set_select_tool', { tool: snap.view.selectTool === 'loop' ? 'click' : 'loop' }, { source: 'human' })}
+              >
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+                  <ellipse cx="8" cy="8" rx="5.5" ry="3.2" />
+                  <path d="M8 2.4v11.2" />
+                </svg>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Loop Select — drag on a face or edge. Alt-drag also works.</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Revolve"
+                className="grid size-8 place-items-center rounded-full text-[#d5dbe6] hover:bg-white/10"
+                onClick={() => startRevolveFromSelection()}
+              >
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
+                  <path d="M5 3.2c3.4 0 5.6 2.2 5.6 4.8S8.4 12.8 5 12.8" />
+                  <path d="M5 3.2v9.6" />
+                  <path d="M11.8 6.2c.8.6 1.2 1.3 1.2 1.8s-.4 1.2-1.2 1.8" />
+                </svg>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Revolve ({formatChord(keymap.revolve)}) — spin a profile around an axis</TooltipContent>
+          </Tooltip>
         </div>
         {drawing && (
           <>
@@ -1631,13 +1711,26 @@ function ScreenSubPicker() {
     const onDown = (event: PointerEvent) => {
       if (event.target !== dom && !dom.contains(event.target as Node)) return
       if (event.button !== 0 || isExtruding() || gizmoBlocksPicking()) return
+      if (engine.getView().selectTool === 'loop' || engine.getView().selectTool === 'box' || event.altKey) return
       const hit = pick(event, true)
       if (!hit) return
       const id = engine.getView().editTargetId
       if (!id) return
       subPickConsumed = true
       blockPickingBriefly()
-      engine.execute('select_sub_element', { id, kind: hit.kind, index: hit.index, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+      if (isRevolveActive() && hit.kind === 'edge') {
+        const object = engine.getScene().objects[id]
+        const edge = object?.mesh ? meshEdges(object.mesh)[hit.index] : undefined
+        if (object?.mesh && edge) {
+          updateRevolve({
+            axis: 'edge',
+            axisA: object.mesh.positions[edge.a],
+            axisB: object.mesh.positions[edge.b],
+          })
+        }
+        return
+      }
+      engine.execute('select_sub_element', { id, kind: hit.kind, index: hit.index, mode: clickSelectMode(event) }, { source: 'human' })
     }
     const onLeave = () => {
       stickyPick = null

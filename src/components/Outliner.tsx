@@ -144,7 +144,7 @@ function OutlinerRow({
         )}
         style={{ paddingLeft: 6 + depth * 14 }}
         onClick={(event) => {
-          engine.execute('select_object', { id: object.id, mode: event.shiftKey ? 'toggle' : 'replace' }, { source: 'human' })
+          engine.execute('select_object', { id: object.id, mode: event.ctrlKey || event.metaKey ? 'toggle' : 'replace' }, { source: 'human' })
         }}
       >
         {children.length > 0 ? (

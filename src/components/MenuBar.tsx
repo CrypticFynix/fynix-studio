@@ -5,6 +5,7 @@ import { useKeymap } from '../lib/keybindings.ts'
 import { checkForUpdates } from '../lib/updates.ts'
 import { confirmDiscardUnsaved, newDocument, replaceWithPreset, saveDocument } from '../lib/documentSession.ts'
 import { downloadText } from '../lib/utils.ts'
+import { beginRevolve } from '../lib/revolveSession.ts'
 import { engine } from '../studio.ts'
 
 export function MenuBar({ onImport }: { onImport: () => void | Promise<void> }) {
@@ -89,6 +90,15 @@ export function MenuBar({ onImport }: { onImport: () => void | Promise<void> }) 
     }
     if (item.id === 'save-as') {
       await saveDocument(true)
+      return
+    }
+    if (item.command === 'begin_revolve') {
+      const scene = engine.getScene()
+      const id = scene.selection[scene.selection.length - 1]
+      const object = id ? scene.objects[id] : undefined
+      const profile = object?.mesh?.wires?.[0]?.map((index) => object.mesh!.positions[index]) ?? []
+      if (profile.length < 2) engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
+      beginRevolve(profile)
       return
     }
     if (item.command === 'load_preset') {
