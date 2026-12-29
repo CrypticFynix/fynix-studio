@@ -129,10 +129,21 @@ export type SubSelection = {
   index: number
 }
 
+export type ReferenceImage = {
+  name: string
+  mime: string
+  dataUrl: string
+  width: number
+  height: number
+  opacity: number
+  inFront: boolean
+  flipped: boolean
+}
+
 export type SceneObject = {
   id: string
   name: string
-  kind: 'mesh' | 'group'
+  kind: 'mesh' | 'group' | 'image'
   primitive?: PrimitiveType
   parentId: string | null
   visible: boolean
@@ -147,6 +158,8 @@ export type SceneObject = {
   editStack?: EditStack
   /** Live lathe parameters. Changing them rebuilds the mesh. */
   revolve?: RevolveParams
+  /** Present on reference-image objects. The pixels live in the scene file. */
+  image?: ReferenceImage
   /** Runtime map of mesh elements created by recorded edits. Not saved. */
   editOwners?: EditOwners
   createdIndex: number
@@ -204,8 +217,8 @@ export type ViewState = {
   extrudeArm: ExtrudeArm
   /** Highlight geometry created by recorded edits. Off by default. View state, not undone. */
   showEditHighlights: boolean
-  /** Click, box marquee, or loop-drag selection. View state, not undone. */
-  selectTool: 'click' | 'box' | 'loop'
+  /** Click or loop-drag selection. View state, not undone. */
+  selectTool: 'click' | 'loop'
   /** True while Select is the active tool. Move, Rotate, and Scale turn this off. */
   selectArmed: boolean
   /** Working axis chosen from the view gizmo or the draw bar. */
@@ -290,7 +303,7 @@ export type Bounds = {
 export type ObjectSummary = {
   id: string
   name: string
-  kind: 'mesh' | 'group'
+  kind: 'mesh' | 'group' | 'image'
   primitive: PrimitiveType | null
   parentId: string | null
   childIds: string[]
@@ -362,7 +375,7 @@ export type BatchResult = {
 
 export type ProtocolInfo = {
   name: 'fynix-studio'
-  version: '0.7.20'
+  version: '0.7.21'
   units: { length: 'meters'; rotation: 'degrees'; upAxis: 'Y'; front: '+Z'; handedness: 'right-handed' }
   batchTokens: Record<string, string>
   notes: string[]

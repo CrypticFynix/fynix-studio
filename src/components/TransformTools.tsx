@@ -71,6 +71,7 @@ export function TransformGestureLayer() {
         event.preventDefault()
         restoreBases(start.current?.bases ?? new Map())
         cancelTransformGesture()
+        engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
       }
     }
     window.addEventListener('pointermove', onMove)
@@ -109,6 +110,7 @@ export function onTransformGestureKey(key: string) {
   }
   if (key === 'Escape') {
     cancelTransformGesture()
+    engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
     return true
   }
   if (key === 'Backspace' || key === '-' || key === '.' || /^[0-9]$/.test(key)) {
@@ -144,6 +146,7 @@ function confirmTransformGesture(bases?: Map<string, { position: THREE.Vector3; 
     }
   }
   cancelTransformGesture()
+  engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
   return true
 }
 

@@ -114,7 +114,7 @@ describe('v0.7.19 window state, dirty documents, and silent updates', () => {
         nsis: { artifactName?: string; oneClick: boolean; perMachine?: boolean; allowToChangeInstallationDirectory: boolean }
       }
     }
-    expect(pkg.version).toBe('0.7.20')
+    expect(pkg.version).toBe('0.7.21')
     const artifactName = pkg.build.nsis.artifactName ?? pkg.build.win.artifactName ?? ''
     expect(artifactName).toBe('Fynix-Studio-Setup-${version}.${ext}')
     expect(artifactName.includes(' ')).toBe(false)

@@ -1,4 +1,4 @@
-import { Box, Boxes, ChevronDown, ChevronRight, Circle, Cone, Cylinder, Eye, EyeOff, Lock, LockOpen, Pyramid, Square, Torus } from 'lucide-react'
+import { Box, Boxes, ChevronDown, ChevronRight, Circle, Cone, Cylinder, Eye, EyeOff, Image as ImageIcon, Lock, LockOpen, Pyramid, Square, Torus } from 'lucide-react'
 import { useState } from 'react'
 import type { PrimitiveType, SceneObject } from '../core/types.ts'
 import { useEngine } from '../hooks/useEngine.ts'
@@ -116,7 +116,7 @@ function OutlinerRow({
   const matches = !query || object.name.toLowerCase().includes(query) || object.id.includes(query)
   const childMatch = children.some((child) => subtreeMatches(child, objects, query))
   if (query && !matches && !childMatch) return null
-  const Icon = object.kind === 'group' ? Boxes : ICONS[object.primitive ?? 'box']
+  const Icon = object.kind === 'group' ? Boxes : object.kind === 'image' ? ImageIcon : ICONS[object.primitive ?? 'box']
   const selected = selection.includes(object.id)
   return (
     <div>

@@ -14,8 +14,8 @@ import { isExtruding } from '../lib/extrudeSession.ts'
 import { isScaling } from '../lib/scaleSession.ts'
 import { isTransformGestureActive } from '../lib/transformSession.ts'
 import { isConstraining } from '../lib/constraintSession.ts'
-import { marqueeAllowed } from '../core/marqueeGate.ts'
-import { faceFrontFacing, sampleVisible } from '../core/occlusion.ts'
+import { marqueeAllowed, selectionBlocksMarquee } from '../core/marqueeGate.ts'
+import { sampleVisible } from '../core/occlusion.ts'
 import { engine } from '../studio.ts'
 
 type DragState = {
@@ -29,6 +29,8 @@ type DragState = {
 
 let drag: DragState | null = null
 let gestureConsumed = false
+let backgroundDrag = false
+let backgroundStart: { x: number; y: number } | null = null
 const listeners = new Set<() => void>()
 
 export function takeSelectGesture() {
@@ -85,14 +87,24 @@ export function SelectLayer() {
     const canvas = gl.domElement
     const project = (point: Vec3) => {
       const projected = new THREE.Vector3(point.x, point.y, point.z).project(camera)
-      if (projected.z < -1 || projected.z > 1) return null
       return { x: (projected.x * 0.5 + 0.5) * size.width, y: (-projected.y * 0.5 + 0.5) * size.height }
     }
-    const visible = (point: Vec3, objectId: string, kind: 'vertex' | 'edge' | 'face' | 'object', index: number) => {
+    const projectClip = (point: Vec3) => {
+      const clip = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+      const view = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(camera.matrixWorldInverse)
+      const projected = new THREE.Vector4(point.x, point.y, point.z, 1).applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+      void clip
+      void view
+      return { x: projected.x, y: projected.y, z: projected.z, w: projected.w }
+    }
+    const cameraInfo = () => ({
+      origin: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      project,
+      projectClip,
+    })
+    const visible = (point: Vec3, objectId: string) => {
       const origin = { x: camera.position.x, y: camera.position.y, z: camera.position.z }
-      if (!sampleVisible(engine.getScene(), origin, point, objectId)) return false
-      if (kind === 'face' && !faceFrontFacing(engine.getScene(), objectId, index, origin)) return false
-      return true
+      return sampleVisible(engine.getScene(), origin, point, objectId)
     }
     const pointer = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect()
@@ -105,6 +117,25 @@ export function SelectLayer() {
       const scene = engine.getScene()
       let best: { id: string; distance: number } | null = null
       for (const object of Object.values(scene.objects)) {
+        if (object.kind === 'image' && object.image && object.visible && !object.locked) {
+          const matrix = worldMatrix(scene, object.id)
+          const longSide = 2
+          const width = object.image.width >= object.image.height ? longSide : longSide * (object.image.width / Math.max(1, object.image.height))
+          const height = object.image.height > object.image.width ? longSide : longSide * (object.image.height / Math.max(1, object.image.width))
+          const corners = [
+            new THREE.Vector3(-width / 2, -height / 2, 0).applyMatrix4(matrix),
+            new THREE.Vector3(width / 2, -height / 2, 0).applyMatrix4(matrix),
+            new THREE.Vector3(width / 2, height / 2, 0).applyMatrix4(matrix),
+            new THREE.Vector3(-width / 2, height / 2, 0).applyMatrix4(matrix),
+          ]
+          const hit = raycaster.current.ray.intersectTriangle(corners[0], corners[1], corners[2], false, new THREE.Vector3())
+            ?? raycaster.current.ray.intersectTriangle(corners[0], corners[2], corners[3], false, new THREE.Vector3())
+          if (hit) {
+            const distance = hit.distanceTo(raycaster.current.ray.origin)
+            if (!best || distance < best.distance) best = { id: object.id, distance }
+          }
+          continue
+        }
         if (object.kind !== 'mesh' || !object.mesh || !object.visible) continue
         const matrix = worldMatrix(scene, object.id)
         for (const face of object.mesh.faces) {
@@ -168,10 +199,12 @@ export function SelectLayer() {
       if (event.button !== 0 || isOrbiting() || gizmoBlocksPicking() || isModelToolActive() || isRevolveActive()) return
       if (engine.getView().editorMode === 'draw') return
       const view = engine.getView()
+      const scene = engine.getScene()
       const canMarquee = marqueeAllowed({
         editorMode: view.editorMode,
-        selectTool: view.selectTool,
+        selectTool: view.selectTool === 'loop' ? 'loop' : 'click',
         selectArmed: view.selectArmed,
+        hasSelection: selectionBlocksMarquee(view.editorMode, scene.selection.length, (scene.subSelections ?? []).length),
         modelToolActive: isModelToolActive(),
         extruding: isExtruding(),
         scaling: isScaling(),
@@ -191,12 +224,18 @@ export function SelectLayer() {
         return
       }
       const empty = view.editorMode === 'edit' ? !editHit : !objectHit
-      if (canMarquee && (view.selectTool === 'box' || empty)) {
+      backgroundStart = empty ? start : null
+      backgroundDrag = false
+      if (canMarquee && empty) {
         drag = { kind: 'marquee', start, current: start, hit: null, preview: [], previewScreen: [] }
         publish()
       }
     }
     const onMove = (event: PointerEvent) => {
+      if (backgroundStart && !drag) {
+        const current = pointer(event)
+        if (Math.hypot(current.x - backgroundStart.x, current.y - backgroundStart.y) >= 4) backgroundDrag = true
+      }
       if (!drag) return
       drag = { ...drag, current: pointer(event) }
       if (drag.kind === 'loop' && drag.hit) {
@@ -229,6 +268,9 @@ export function SelectLayer() {
       publish()
     }
     const onUp = (event: PointerEvent) => {
+      if (backgroundDrag) gestureConsumed = true
+      backgroundDrag = false
+      backgroundStart = null
       if (!drag) return
       const current = drag
       drag = null
@@ -245,6 +287,8 @@ export function SelectLayer() {
           const hit = pickObject(event)
           if (!hit) engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
           else engine.execute('select_object', { id: hit.id, mode: clickSelectMode(event) }, { source: 'human' })
+        } else if (!pickEdit(event)) {
+          engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }
         return
       }
@@ -252,15 +296,16 @@ export function SelectLayer() {
       const through = selectThrough(event)
       const mode = marqueeSelectMode(event)
       const view = engine.getView()
+      const cam = cameraInfo()
       if (view.editorMode === 'object') {
-        const ids = marqueeObjectIds(engine.getScene(), rect, project, visible, through)
-        engine.execute('select_object', { ids, mode: mode === 'toggle' ? 'add' : mode }, { source: 'human' })
+        const ids = marqueeObjectIds(engine.getScene(), rect, project, visible, through, cam)
+        engine.execute('select_object', { ids, mode }, { source: 'human' })
         return
       }
       const id = view.editTargetId
       if (!id) return
       const kind = view.selectionMode === 'vertex' || view.selectionMode === 'edge' || view.selectionMode === 'face' ? view.selectionMode : 'face'
-      const indices = marqueeSubElements(engine.getScene(), id, kind, rect, project, visible, through)
+      const indices = marqueeSubElements(engine.getScene(), id, kind, rect, project, visible, through, cam)
       engine.execute('select_sub_element', { id, kind, indices, mode }, { source: 'human' })
     }
     canvas.addEventListener('pointerdown', onDown)

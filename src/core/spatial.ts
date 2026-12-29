@@ -107,6 +107,12 @@ export function worldBounds(scene: SceneState, id: string, seen = new Set<string
   if (obj.kind === 'mesh' && obj.geometry) {
     return transformBounds(localBounds(obj.geometry), worldMatrix(scene, id))
   }
+  if (obj.kind === 'image' && obj.image) {
+    const longSide = 2
+    const width = obj.image.width >= obj.image.height ? longSide : longSide * (obj.image.width / Math.max(1, obj.image.height))
+    const height = obj.image.height > obj.image.width ? longSide : longSide * (obj.image.height / Math.max(1, obj.image.width))
+    return transformBounds({ min: { x: -width / 2, y: -height / 2, z: 0 }, max: { x: width / 2, y: height / 2, z: 0 } }, worldMatrix(scene, id))
+  }
   const kids = childrenOf(scene, id)
   if (kids.length === 0) {
     const point = worldPosition(scene, id)

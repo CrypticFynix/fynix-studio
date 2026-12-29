@@ -72,6 +72,7 @@ export function confirmActiveScale() {
     setDragging(id, false)
   }
   finishScale()
+  engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
   return true
 }
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen } from 'electron'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -159,6 +159,31 @@ function registerDocumentIpc() {
   })
 }
 
+function installApplicationMenu() {
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { role: 'windowMenu' },
+    ]))
+    return
+  }
+  Menu.setApplicationMenu(null)
+}
+
+function bindWindowKeys(window) {
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    if (input.key === 'F11') {
+      event.preventDefault()
+      window.setFullScreen(!window.isFullScreen())
+      return
+    }
+    const reload = (input.control || input.meta) && String(input.key).toLowerCase() === 'r'
+    if (reload && !devUrl) event.preventDefault()
+  })
+}
+
 async function createWindow() {
   if (!devUrl) await startBridgeServer(4731)
   const icon = resolveAppIcon()
@@ -184,6 +209,7 @@ async function createWindow() {
     },
   })
   mainWindow = window
+  bindWindowKeys(window)
   window.once('ready-to-show', () => {
     applySavedWindowMode(window, state)
     window.show()
@@ -213,6 +239,7 @@ export async function confirmQuitForUpdate() {
 }
 
 app.whenReady().then(() => {
+  installApplicationMenu()
   registerDocumentIpc()
   registerUpdater({
     confirmQuit: confirmQuitForUpdate,

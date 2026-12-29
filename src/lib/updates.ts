@@ -18,7 +18,7 @@ export type UpdateState = {
   message?: string
 }
 
-export const APP_VERSION = '0.7.20'
+export const APP_VERSION = '0.7.21'
 export const DEV_MODE_MESSAGE = 'Auto-updates are active in installed builds.'
 export const UPDATE_READY_MESSAGE = 'Update ready, installs when you close Fynix Studio, or Restart now'
 
@@ -54,7 +54,7 @@ function applyPreviewQuery() {
   publish({
     status: 'downloaded',
     currentVersion: APP_VERSION,
-    availableVersion: '0.7.20',
+    availableVersion: '0.7.21',
     percent: 100,
     message: UPDATE_READY_MESSAGE,
   })

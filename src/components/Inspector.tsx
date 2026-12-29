@@ -157,6 +157,9 @@ function ObjectTab({ object, live, childCount }: { object: SceneObject; live: nu
 
 function MaterialTab({ object }: { object: SceneObject }) {
   const snap = useEngine()
+  if (object.kind === 'image') {
+    return <p className="px-3 py-6 text-sm text-muted-foreground">Reference images use the bottom bar for opacity, lock, flip, and replace.</p>
+  }
   if (object.kind !== 'mesh' || !object.material) {
     return <p className="px-3 py-6 text-sm text-muted-foreground">This object has no material.</p>
   }

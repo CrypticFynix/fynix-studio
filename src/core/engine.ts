@@ -5,6 +5,7 @@ import { recordEditCommand } from './editStack.ts'
 import { listedSubSelections } from './selection.ts'
 import { CommandError } from './errors.ts'
 import { summarize } from './summary.ts'
+import { cloneAppState, shareImagePayloads } from './imageStore.ts'
 import { sceneToJson, toSceneFile } from './sceneFile.ts'
 import {
   createInitialAppState,
@@ -52,7 +53,7 @@ export type BatchOptions = ExecuteOptions & {
 
 const PROTOCOL: ProtocolInfo = {
   name: 'fynix-studio',
-  version: '0.7.20',
+  version: '0.7.21',
   units: { length: 'meters', rotation: 'degrees', upAxis: 'Y', front: '+Z', handedness: 'right-handed' },
   batchTokens: {
     $last: 'Id returned by the previous command in this batch (data.id or data.ids[0]).',
@@ -79,7 +80,7 @@ export class CommandEngine {
   private transaction: { before: SceneState; label: string } | null = null
 
   constructor(initial?: AppState) {
-    this.app = initial ? structuredClone(initial) : createInitialAppState()
+    this.app = initial ? cloneAppState(initial) : createInitialAppState()
     this.snapshot = this.buildSnapshot()
   }
 
@@ -175,7 +176,7 @@ export class CommandEngine {
     const beforeScene = this.app.scene
     const beforeView = this.app.view
     const logBefore = this.log.length
-    const draft = structuredClone(this.app)
+    const draft = cloneAppState(this.app)
     const results: CommandResult[] = []
     const pending: Array<{ name: string; args: Record<string, unknown>; outcome: HandlerResult; undoable: boolean }> = []
     let lastId: string | undefined
@@ -238,7 +239,10 @@ export class CommandEngine {
 
     const sceneChanged = canonical(beforeScene) !== canonical(draft.scene)
     const viewChanged = canonical(beforeView) !== canonical(draft.view)
-    if (sceneChanged || viewChanged) this.app = draft
+    if (sceneChanged || viewChanged) {
+      shareImagePayloads(beforeScene, draft.scene)
+      this.app = draft
+    }
     const undoable = pending.some((entry) => entry.undoable)
     if (sceneChanged && undoable && options.recordHistory !== false && !this.transaction) {
       const label = results.map((result) => result.label || result.command).filter(Boolean).slice(0, 3).join(', ')

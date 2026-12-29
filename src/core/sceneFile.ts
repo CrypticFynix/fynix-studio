@@ -6,6 +6,7 @@ import { refreshEditOwners } from './editGeometry.ts'
 import { parseEditStack } from './editStack.ts'
 import { resolveMaterial } from './materials.ts'
 import { isAncestor } from './graph.ts'
+import { defaultImageParams, imageDimensionsFromDataUrl, parseImageDataUrl } from './referenceImage.ts'
 import { isVec3 } from './read.ts'
 import {
   SCENE_FORMAT,
@@ -130,7 +131,7 @@ function parseObject(entry: unknown, index: number): SceneObject {
   const record = entry as Record<string, unknown>
   if (typeof record.id !== 'string' || !isValidId(record.id)) fail(`Object ${index + 1} has an invalid id.`)
   if (typeof record.name !== 'string' || !record.name.trim()) fail(`Object "${record.id}" needs a name.`)
-  if (record.kind !== 'mesh' && record.kind !== 'group') fail(`Object "${record.id}" has an unknown kind.`)
+  if (record.kind !== 'mesh' && record.kind !== 'group' && record.kind !== 'image') fail(`Object "${record.id}" has an unknown kind.`)
   const transform = parseTransform(record.transform, record.id)
   const parentId = record.parentId == null ? null : record.parentId
   if (parentId != null && typeof parentId !== 'string') fail(`Object "${record.id}" has an invalid parent.`)
@@ -146,6 +147,10 @@ function parseObject(entry: unknown, index: number): SceneObject {
     createdIndex,
   }
   if (record.kind === 'group') return base
+  if (record.kind === 'image') {
+    base.image = parseReferenceImage(record.image, record.id)
+    return base
+  }
   if (record.revolve && typeof record.revolve === 'object') {
     base.revolve = record.revolve as SceneObject['revolve']
   }
@@ -182,6 +187,26 @@ function parseObject(entry: unknown, index: number): SceneObject {
   if (stack) base.editStack = stack
   refreshEditOwners(base)
   return base
+}
+
+function parseReferenceImage(value: unknown, id: string) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`Reference image "${id}" is missing its image data.`)
+  const record = value as Record<string, unknown>
+  const parsed = parseImageDataUrl(record.dataUrl)
+  const dims = imageDimensionsFromDataUrl(parsed.dataUrl)
+  const width = typeof record.width === 'number' && record.width > 0 ? record.width : dims?.width ?? 1
+  const height = typeof record.height === 'number' && record.height > 0 ? record.height : dims?.height ?? 1
+  const image = defaultImageParams({
+    name: typeof record.name === 'string' && record.name.trim() ? record.name.trim() : 'image',
+    mime: typeof record.mime === 'string' && record.mime ? record.mime : parsed.mime,
+    dataUrl: parsed.dataUrl,
+    width,
+    height,
+  })
+  if (typeof record.opacity === 'number' && Number.isFinite(record.opacity)) image.opacity = Math.min(1, Math.max(0, record.opacity))
+  image.inFront = record.inFront === true
+  image.flipped = record.flipped === true
+  return image
 }
 
 function parseMesh(value: unknown, id: string) {

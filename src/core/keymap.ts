@@ -153,7 +153,7 @@ export function defaultKeymap(): Keymap {
     delete: chord('Delete'),
     duplicate: chord('d', true),
     group: chord('g', true),
-    selectAll: chord('a', true),
+    selectAll: chord('a'),
     undo: chord('z', true),
     redo: chord('z', true, true),
     focusPrompt: chord('/'),
@@ -197,12 +197,15 @@ export function formatChord(chordValue: Chord | null) {
   return parts.join('+')
 }
 
+export const SELECT_ALL_ALTERNATE: Chord = chord('a', true)
+
 export function matchAction(event: KeyEventLike, keymap: Keymap): ActionId | null {
   const pressed = chordFromEvent(event)
   if (!pressed) return null
   for (const id of ACTION_IDS) {
     if (chordsEqual(keymap[id], pressed)) return id
   }
+  if (chordsEqual(SELECT_ALL_ALTERNATE, pressed) && keymap.selectAll) return 'selectAll'
   return null
 }
 

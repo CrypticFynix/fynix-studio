@@ -6,6 +6,7 @@ import { checkForUpdates } from '../lib/updates.ts'
 import { confirmDiscardUnsaved, newDocument, replaceWithPreset, saveDocument } from '../lib/documentSession.ts'
 import { downloadText } from '../lib/utils.ts'
 import { beginRevolve } from '../lib/revolveSession.ts'
+import { addReferenceImageFromFile, pickReferenceImageFile } from '../lib/referenceImageFile.ts'
 import { engine } from '../studio.ts'
 
 export function MenuBar({ onImport }: { onImport: () => void | Promise<void> }) {
@@ -99,6 +100,11 @@ export function MenuBar({ onImport }: { onImport: () => void | Promise<void> }) 
       const profile = object?.mesh?.wires?.[0]?.map((index) => object.mesh!.positions[index]) ?? []
       if (profile.length < 2) engine.execute('set_editor_mode', { mode: 'draw' }, { source: 'human' })
       beginRevolve(profile)
+      return
+    }
+    if (item.command === 'pick_reference_image') {
+      const file = await pickReferenceImageFile()
+      if (file) await addReferenceImageFromFile(file)
       return
     }
     if (item.command === 'load_preset') {

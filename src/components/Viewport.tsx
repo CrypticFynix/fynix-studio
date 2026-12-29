@@ -9,7 +9,9 @@ import { EditToolBar, ModelToolHud, ModelToolLayer } from './EditTools.tsx'
 import { EditSelectionHud } from './EditSelectionHud.tsx'
 import { MarqueeOverlay, SelectLayer, takeSelectGesture } from './SelectTools.tsx'
 import { TransformGestureHud, TransformGestureLayer } from './TransformTools.tsx'
-import { PrimitiveOptionsHud, RevolveOptionsHud } from './ToolOptionsHud.tsx'
+import { PrimitiveOptionsHud, ReferenceImageHud, RevolveOptionsHud } from './ToolOptionsHud.tsx'
+import { addReferenceImageFromFile, isReferenceImageFile } from '../lib/referenceImageFile.ts'
+import { planeSize } from '../core/referenceImage.ts'
 import { clickSelectMode } from '../lib/selectMode.ts'
 import { beginRevolve, isRevolveActive, updateRevolve } from '../lib/revolveSession.ts'
 import { profileFromEdgeChain } from '../core/revolve.ts'
@@ -121,7 +123,20 @@ export function Viewport() {
   const primaryObject = summary.objects.find((object) => object.id === primary)
 
   return (
-    <div className="relative h-full min-h-0 min-w-0 flex-1" onContextMenu={(event) => event.preventDefault()}>
+    <div
+      className="relative h-full min-h-0 min-w-0 flex-1"
+      onContextMenu={(event) => event.preventDefault()}
+      onDragOver={(event) => {
+        if ([...event.dataTransfer.files].some(isReferenceImageFile) || event.dataTransfer.types.includes('Files')) event.preventDefault()
+      }}
+      onDrop={(event) => {
+        const file = [...event.dataTransfer.files].find(isReferenceImageFile)
+        if (!file) return
+        event.preventDefault()
+        event.stopPropagation()
+        void addReferenceImageFromFile(file, currentViewFacing())
+      }}
+    >
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_18%,#2a3548_0%,#151a23_46%,#0c0f14_100%)]" />
       <Canvas
         className="absolute inset-0"
@@ -131,7 +146,7 @@ export function Viewport() {
         gl={{ antialias: true, alpha: true }}
         onPointerMissed={() => {
           if (isExtruding() || gizmoBlocksPicking() || takeSubPick() || engine.getView().editorMode === 'draw') return
-          if (engine.getView().selectTool === 'box') return
+          if (takeSelectGesture()) return
           engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
         }}
         onCreated={({ gl }) => {
@@ -198,6 +213,7 @@ export function Viewport() {
       <ModelToolHud />
       <EditSelectionHud />
       <PrimitiveOptionsHud />
+      <ReferenceImageHud />
       <RevolveOptionsHud />
       <MarqueeOverlay />
       <TransformGestureHud />
@@ -491,10 +507,86 @@ function SceneNodes({ parentId }: { parentId: string | null }) {
     .filter((object) => object.parentId === parentId)
     .sort((a, b) => a.createdIndex - b.createdIndex)
   return children.map((object) => (
-    <SceneNode key={object.id} object={object}>
-      <SceneNodes parentId={object.id} />
-    </SceneNode>
+    object.kind === 'image'
+      ? <ImageNode key={object.id} object={object}><SceneNodes parentId={object.id} /></ImageNode>
+      : (
+        <SceneNode key={object.id} object={object}>
+          <SceneNodes parentId={object.id} />
+        </SceneNode>
+      )
   ))
+}
+
+function ImageNode({ object, children }: { object: SceneObject; children: ReactNode }) {
+  const snap = useEngine()
+  const ref = useRef<THREE.Group>(null)
+  const selected = snap.scene.selection.includes(object.id)
+  const image = object.image
+  const size = image ? planeSize(image.width, image.height) : { width: 2, height: 2 }
+  const texture = useMemo(() => {
+    if (!image) return null
+    const next = new THREE.TextureLoader().load(image.dataUrl)
+    next.colorSpace = THREE.SRGBColorSpace
+    next.wrapS = THREE.ClampToEdgeWrapping
+    next.wrapT = THREE.ClampToEdgeWrapping
+    if (image.flipped) {
+      next.repeat.x = -1
+      next.offset.x = 1
+    }
+    return next
+  }, [image?.dataUrl, image?.flipped])
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    registerNode(object.id, node)
+    return () => unregisterNode(object.id, node)
+  }, [object.id])
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node || isDragging(object.id)) return
+    node.position.set(object.transform.position.x, object.transform.position.y, object.transform.position.z)
+    node.rotation.set(
+      THREE.MathUtils.degToRad(object.transform.rotation.x),
+      THREE.MathUtils.degToRad(object.transform.rotation.y),
+      THREE.MathUtils.degToRad(object.transform.rotation.z),
+    )
+    node.scale.set(object.transform.scale.x, object.transform.scale.y, object.transform.scale.z)
+    node.visible = object.visible
+  }, [object.id, object.visible, object.transform])
+  useEffect(() => () => texture?.dispose(), [texture])
+  if (!image) return <group ref={ref}>{children}</group>
+  return (
+    <group ref={ref}>
+      <mesh
+        userData={{ fynixBody: true, fynixId: object.id }}
+        renderOrder={image.inFront ? 24 : 2}
+        onClick={(event) => {
+          event.stopPropagation()
+          if (object.locked || gizmoBlocksPicking() || takeSelectGesture()) return
+          if (snap.view.editorMode !== 'object') return
+          engine.execute('select_object', { id: object.id, mode: clickSelectMode(event) }, { source: 'human' })
+        }}
+      >
+        <planeGeometry args={[size.width, size.height]} />
+        <meshBasicMaterial
+          map={texture ?? undefined}
+          transparent
+          opacity={image.opacity}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          depthTest={!image.inFront}
+          toneMapped={false}
+        />
+      </mesh>
+      {selected && (
+        <lineSegments renderOrder={25} raycast={ignoreRaycast}>
+          <edgesGeometry args={[new THREE.PlaneGeometry(size.width, size.height)]} />
+          <lineBasicMaterial color="#3b82f6" depthTest={false} />
+        </lineSegments>
+      )}
+      {children}
+    </group>
+  )
 }
 
 function SceneNode({ object, children }: { object: SceneObject; children: ReactNode }) {
@@ -893,7 +985,7 @@ function SelectionBar() {
                 </svg>
               </button>
             </TooltipTrigger>
-            <TooltipContent>Select — drag empty space to box-select</TooltipContent>
+            <TooltipContent>Select — drag empty space to box-select when nothing is selected</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -947,17 +1039,17 @@ function SelectionBar() {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label="Box Select"
-                aria-pressed={snap.view.selectTool === 'box'}
-                className={`grid size-8 place-items-center rounded-full ${snap.view.selectTool === 'box' ? 'bg-[#8ee0c6] text-[#10241c]' : 'text-[#d5dbe6] hover:bg-white/10'}`}
-                onClick={() => engine.execute('set_select_tool', { tool: snap.view.selectTool === 'box' ? 'click' : 'box' }, { source: 'human' })}
+                aria-label="Select All"
+                className="grid size-8 place-items-center rounded-full text-[#d5dbe6] hover:bg-white/10"
+                onClick={() => engine.execute('select_object', { target: 'all' }, { source: 'human' })}
               >
                 <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
-                  <rect x="2.5" y="3.5" width="11" height="9" strokeDasharray="2 1.4" />
+                  <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+                  <path d="M5 8.1 7.1 10.2 11.2 5.8" />
                 </svg>
               </button>
             </TooltipTrigger>
-            <TooltipContent>Box Select — drag a rectangle. Shift selects through. Ctrl adds.</TooltipContent>
+            <TooltipContent>Select All ({formatChord(keymap.selectAll)})</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1772,7 +1864,7 @@ function ScreenSubPicker() {
     const onDown = (event: PointerEvent) => {
       if (event.target !== dom && !dom.contains(event.target as Node)) return
       if (event.button !== 0 || isExtruding() || gizmoBlocksPicking()) return
-      if (engine.getView().selectTool === 'loop' || engine.getView().selectTool === 'box' || event.altKey) return
+      if (engine.getView().selectTool === 'loop' || event.altKey) return
       const hit = pick(event, true)
       if (!hit) return
       const id = engine.getView().editTargetId
@@ -2036,6 +2128,24 @@ function hideExtraGizmoHandles(node: THREE.Object3D & { mode?: string }) {
   })
 }
 
+let viewFacing: 'front' | 'top' | 'right' | 'perspective' = 'perspective'
+
+function currentViewFacing() {
+  return viewFacing
+}
+
+function rememberViewFacing(camera: THREE.Camera) {
+  const direction = new THREE.Vector3()
+  camera.getWorldDirection(direction)
+  const ax = Math.abs(direction.x)
+  const ay = Math.abs(direction.y)
+  const az = Math.abs(direction.z)
+  if (ay > 0.92 && ay >= ax && ay >= az) viewFacing = 'top'
+  else if (az > 0.92 && az >= ax && az >= ay) viewFacing = 'front'
+  else if (ax > 0.92 && ax >= ay && ax >= az) viewFacing = 'right'
+  else viewFacing = 'perspective'
+}
+
 function CameraRig() {
   const snap = useEngine()
   const camera = useThree((state) => state.camera)
@@ -2096,6 +2206,7 @@ function CameraRig() {
   }, [camera, controls, snap.view.cameraNonce, snap.view.cameraRequest])
 
   useFrame((_, delta) => {
+    rememberViewFacing(camera)
     if (controls) setCameraFocus({ x: controls.target.x, y: controls.target.y, z: controls.target.z })
     if (axisViewRequest.direction && controls && !anim.current && engine.getView().editorMode !== 'draw') {
       const direction = axisViewRequest.direction.clone().normalize()

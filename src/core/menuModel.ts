@@ -101,6 +101,7 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
         item('add-pyramid', 'Pyramid', 'create_primitive', null, false, { type: 'pyramid' }),
         item('add-torus', 'Torus', 'create_primitive', null, false, { type: 'torus' }),
         item('add-plane', 'Plane', 'create_primitive', null, false, { type: 'plane' }),
+        item('add-reference-image', 'Reference Image…', 'pick_reference_image', null),
       ],
     },
     {
@@ -124,7 +125,6 @@ export function studioMenus(ctx: MenuContext): MenuSection[] {
         item('tool-dissolve', 'Dissolve', 'dissolve', shortcut(keys, 'dissolve')),
         item('tool-bridge', 'Bridge', 'bridge', shortcut(keys, 'bridge')),
         item('tool-flip', 'Flip Normals', 'flip_normals', shortcut(keys, 'flipNormals')),
-        item('tool-box-select', 'Box Select', 'set_select_tool', null, false, { tool: 'box' }),
         item('tool-loop-select', 'Loop Select', 'set_select_tool', null, false, { tool: 'loop' }),
         item('tool-revolve', 'Revolve', 'begin_revolve', shortcut(keys, 'revolve')),
       ],

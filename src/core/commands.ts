@@ -51,6 +51,15 @@ import {
   readString,
   readStringList,
 } from './read.ts'
+import {
+  defaultImageParams,
+  facingRotation,
+  imageDimensionsFromDataUrl,
+  parseImageDataUrl,
+  planeSize,
+  uniformScaleValue,
+  type ImageFacing,
+} from './referenceImage.ts'
 import { mergeScene, sceneFromUnknown, sceneToJson, toSceneFile } from './sceneFile.ts'
 import { summarize } from './summary.ts'
 import {
@@ -262,11 +271,13 @@ function selectObject(state: AppState, args: Record<string, unknown>): HandlerRe
     return { label: 'Clear selection', data: { ids: [] } }
   }
   if (args.target === 'all') {
+    if (state.view.editorMode === 'edit' && state.view.editTargetId) {
+      return selectAllEditGeometry(state)
+    }
     const ids = Object.values(state.scene.objects)
+      .filter((obj) => obj.visible && !obj.locked)
       .sort((a, b) => a.createdIndex - b.createdIndex)
       .map((obj) => obj.id)
-    const foreign = foreignEditSelection(state, ids)
-    if (foreign) fail(foreign)
     state.scene.selection = ids
     return { label: 'Select all', data: { ids: state.scene.selection } }
   }
@@ -316,6 +327,12 @@ function setTransform(state: AppState, args: Record<string, unknown>): HandlerRe
   if (rotation) obj.transform.rotation = mergeVec(obj.transform.rotation, rotation)
   if (scale) {
     const next = mergeVec(obj.transform.scale, scale)
+    if (obj.kind === 'image') {
+      const uniform = uniformScaleValue(obj.transform.scale, next)
+      next.x = uniform
+      next.y = uniform
+      next.z = uniform
+    }
     assertScale(next)
     obj.transform.scale = next
   }
@@ -366,7 +383,7 @@ function scaleObject(state: AppState, args: Record<string, unknown>): HandlerRes
   }
   for (const id of ids) {
     const obj = state.scene.objects[id]
-    if (obj.kind !== 'mesh' && obj.kind !== 'group') continue
+    if (obj.kind !== 'mesh' && obj.kind !== 'group' && obj.kind !== 'image') continue
     assertEditable(obj, 'scale it')
     const next = { ...obj.transform.scale }
     for (const axis of ['x', 'y', 'z'] as const) {
@@ -376,6 +393,13 @@ function scaleObject(state: AppState, args: Record<string, unknown>): HandlerRes
       } else {
         next[axis] *= (factor ?? 1) * (partial[axis] ?? 1)
       }
+    }
+    if (obj.kind === 'image') {
+      const uniform = factor ?? partial.x ?? partial.y ?? partial.z ?? next.x
+      const value = absolute ? uniform : obj.transform.scale.x * (factor ?? 1) * (partial.x ?? partial.y ?? partial.z ?? 1)
+      next.x = value
+      next.y = value
+      next.z = value
     }
     assertScale(next)
     obj.transform.scale = next
@@ -727,6 +751,97 @@ function revolveCommand(state: AppState, args: Record<string, unknown>): Handler
   return { data: { id, vertexCount: mesh.positions.length, faceCount: mesh.faces.length }, label: `Revolve ${object.name}` }
 }
 
+function selectAllEditGeometry(state: AppState): HandlerResult {
+  const id = state.view.editTargetId
+  const obj = id ? state.scene.objects[id] : undefined
+  if (!id || !obj?.mesh) fail('Edit mode needs a mesh. Select a mesh first.')
+  const mode = state.view.selectionMode
+  const kind = mode === 'vertex' || mode === 'edge' || mode === 'face' ? mode : 'face'
+  const count = kind === 'vertex' ? obj.mesh.positions.length : kind === 'edge' ? meshEdges(obj.mesh).length : obj.mesh.faces.length
+  const indices = Array.from({ length: count }, (_, index) => index)
+  state.scene.selection = [id]
+  applySubSelectionList(state.scene, id, kind, indices, 'replace')
+  return { label: `Select all ${kind}s`, data: { id, kind, indices, autoFaces: mode === 'auto' || mode === 'object' } }
+}
+
+function imageCorners(width: number, height: number): Vec3[] {
+  const size = planeSize(width, height)
+  return [
+    { x: -size.width / 2, y: -size.height / 2, z: 0 },
+    { x: size.width / 2, y: -size.height / 2, z: 0 },
+    { x: size.width / 2, y: size.height / 2, z: 0 },
+    { x: -size.width / 2, y: size.height / 2, z: 0 },
+  ]
+}
+
+function createReferenceImage(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const parsed = parseImageDataUrl(args.dataUrl)
+  const dims = imageDimensionsFromDataUrl(parsed.dataUrl)
+  const width = typeof args.width === 'number' && args.width > 0 ? args.width : dims?.width
+  const height = typeof args.height === 'number' && args.height > 0 ? args.height : dims?.height
+  if (!width || !height) fail('Reference image width and height are required.')
+  const id = chooseId(state.scene, args.id, args.name, 'image')
+  const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : prettyName(id)
+  const facing = args.facing === 'top' || args.facing === 'right' || args.facing === 'front' || args.facing === 'perspective' ? args.facing as ImageFacing : 'front'
+  const rotation = facingRotation(facing)
+  const size = planeSize(width, height)
+  const focus = getCameraFocus()
+  const position = facing === 'top'
+    ? { x: focus.x, y: 0.01, z: focus.z }
+    : { x: focus.x, y: Math.max(size.height / 2, focus.y), z: focus.z }
+  const transformInput = asRecord(args.transform ?? {}, 'transform')
+  const object: SceneObject = {
+    id,
+    name,
+    kind: 'image',
+    parentId: args.parentId == null ? null : resolveObject(state.scene, readString(args.parentId, 'parentId')).id,
+    visible: true,
+    locked: false,
+    transform: {
+      position: transformInput.position ? mergeVec(position, readPartialVec(transformInput.position, 'position')) : position,
+      rotation: transformInput.rotation ? mergeVec(rotation, readPartialVec(transformInput.rotation, 'rotation')) : rotation,
+      scale: { x: 1, y: 1, z: 1 },
+    },
+    image: defaultImageParams({
+      name: typeof args.imageName === 'string' ? args.imageName : name,
+      mime: typeof args.mime === 'string' ? args.mime : parsed.mime,
+      dataUrl: parsed.dataUrl,
+      width,
+      height,
+    }),
+    createdIndex: stamp(state.scene),
+  }
+  if (typeof args.opacity === 'number') object.image!.opacity = Math.min(1, Math.max(0, args.opacity))
+  state.scene.objects[id] = object
+  state.scene.selection = [id]
+  if (state.view.editorMode === 'edit') {
+    state.view.editorMode = 'object'
+    state.view.selectionMode = 'object'
+    state.view.editTargetId = null
+    replaceSubSelection(state.scene, null)
+  }
+  return { data: { id, name }, label: `Add ${name}` }
+}
+
+function setReferenceImage(state: AppState, args: Record<string, unknown>): HandlerResult {
+  const id = typeof args.id === 'string' ? resolveObject(state.scene, args.id).id : state.scene.selection[state.scene.selection.length - 1]
+  const obj = id ? state.scene.objects[id] : undefined
+  if (!obj || obj.kind !== 'image' || !obj.image) fail('Select a reference image.')
+  if (typeof args.opacity === 'number') obj.image.opacity = Math.min(1, Math.max(0, args.opacity))
+  if (typeof args.inFront === 'boolean') obj.image.inFront = args.inFront
+  if (typeof args.flipped === 'boolean') obj.image.flipped = args.flipped
+  if (args.dataUrl != null) {
+    const parsed = parseImageDataUrl(args.dataUrl)
+    const dims = imageDimensionsFromDataUrl(parsed.dataUrl)
+    obj.image.dataUrl = parsed.dataUrl
+    obj.image.mime = typeof args.mime === 'string' ? args.mime : parsed.mime
+    obj.image.width = typeof args.width === 'number' && args.width > 0 ? args.width : dims?.width ?? obj.image.width
+    obj.image.height = typeof args.height === 'number' && args.height > 0 ? args.height : dims?.height ?? obj.image.height
+    if (typeof args.name === 'string' && args.name.trim()) obj.image.name = args.name.trim()
+  }
+  return { data: { id: obj.id }, label: `Edit ${obj.name}` }
+}
+
 function setRevolveParams(state: AppState, args: Record<string, unknown>): HandlerResult {
   const id = typeof args.id === 'string' ? args.id : state.scene.selection[state.scene.selection.length - 1]
   if (!id || !state.scene.objects[id]?.revolve) fail('Select a revolve object.')
@@ -965,6 +1080,7 @@ function beginScaleCommand(state: AppState): HandlerResult {
     return { label: 'Exit scale', data: { active: false } }
   }
   state.view.transformMode = 'scale'
+  state.view.selectArmed = false
   const editable = state.view.editorMode === 'edit'
     ? listedSubSelections(state.scene).length > 0
     : state.view.editorMode !== 'draw' && state.scene.selection.length > 0
@@ -1033,14 +1149,20 @@ function scaleEditedVertices(state: AppState, factor: number, mode: ScaleMode) {
 }
 
 function scaleSelectedObjects(state: AppState, factor: number, mode: ScaleMode) {
-  const ids = topmost(state.scene, state.scene.selection).filter((id) => state.scene.objects[id]?.kind === 'mesh' && state.scene.objects[id]?.mesh)
+  const ids = topmost(state.scene, state.scene.selection).filter((id) => {
+    const object = state.scene.objects[id]
+    return Boolean(object && ((object.kind === 'mesh' && object.mesh) || object.kind === 'image'))
+  })
   if (ids.length === 0) fail('Select a mesh to scale.')
   for (const id of ids) assertEditable(state.scene.objects[id], 'scale it')
   const samples: Vec3Like[] = []
   for (const id of ids) {
-    const mesh = state.scene.objects[id].mesh!
+    const object = state.scene.objects[id]
     const world = worldMatrix(state.scene, id)
-    for (const point of mesh.positions) {
+    const points = object.kind === 'image' && object.image
+      ? imageCorners(object.image.width, object.image.height)
+      : object.mesh!.positions
+    for (const point of points) {
       const next = new THREE.Vector3(point.x, point.y, point.z).applyMatrix4(world)
       samples.push({ x: next.x, y: next.y, z: next.z })
     }
@@ -1109,6 +1231,7 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
   if (mode === 'draw') {
     if (state.view.editorMode === 'draw') return { silent: true, data: { mode: 'draw', drawPlane: state.view.drawPlane } }
     enterDrawMode(state)
+    state.view.selectArmed = false
     const sub = state.scene.subSelection
     if (sub?.kind === 'face') {
       const host = state.scene.objects[sub.objectId]
@@ -1125,6 +1248,8 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
     state.view.editorMode = 'object'
     state.view.selectionMode = 'object'
     state.view.editTargetId = null
+    state.view.selectArmed = true
+    state.view.selectTool = 'click'
     replaceSubSelection(state.scene, null)
     return { label: 'Object mode', data: { mode } }
   }
@@ -1132,6 +1257,8 @@ function setEditorMode(state: AppState, args: Record<string, unknown>): HandlerR
   state.scene.selection = [obj.id]
   state.view.editorMode = 'edit'
   state.view.editTargetId = obj.id
+  state.view.selectArmed = true
+  state.view.selectTool = 'click'
   if (state.view.selectionMode === 'object') state.view.selectionMode = 'auto'
   if (state.scene.subSelection && state.scene.subSelection.objectId !== obj.id) replaceSubSelection(state.scene, null)
   return { label: `Edit ${obj.name}`, data: { mode: 'edit', id: obj.id } }
@@ -1271,7 +1398,7 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'select_object',
     undoable: false,
-    description: 'Change the selection. mode is replace (default), add, remove, toggle, or clear. Ctrl-click toggles. Marquee uses add with Ctrl and remove with Ctrl+Alt. target "all" or "none" selects everything or nothing. Selection is not undoable.',
+    description: 'Change the selection. mode is replace (default), add, remove, toggle, or clear. Ctrl-click and Shift-click toggle. Marquee replaces the selection; Shift on release selects through. target "all" selects every visible unlocked object, or every vertex, edge, or face of the mesh being edited. Auto edit mode selects every face. target "none" clears. Selection is not undoable.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1555,7 +1682,11 @@ export const COMMANDS: CommandDef[] = [
     undoable: false,
     description: 'Start the distance tool. If two elements or two objects are already selected, the distance field opens immediately. Otherwise click the anchor, then the element that should move. View state, not undone.',
     inputSchema: { type: 'object', properties: {} },
-    run: beginConstraintCommand,
+    run: (state) => {
+      const result = beginConstraintCommand(state)
+      state.view.selectArmed = constraintState().phase === 'idle'
+      return result
+    },
   },
   {
     name: 'begin_scale',
@@ -1627,6 +1758,7 @@ export const COMMANDS: CommandDef[] = [
       if (!sub || sub.kind !== 'face') fail('Select a face before extruding.')
       const nonce = (state.view.extrudeArm?.nonce ?? 0) + 1
       state.view.extrudeArm = { nonce, objectId: sub.objectId, faceIndex: sub.index }
+      state.view.selectArmed = false
       return { label: 'Extrude', data: { objectId: sub.objectId, faceIndex: sub.index } }
     },
   },
@@ -1781,12 +1913,13 @@ export const COMMANDS: CommandDef[] = [
     undoable: false,
     description: 'Start an Edit mode tool: bevel, chamfer, loopCut, inset, knife, subdivide, or merge. Calling it again with the same tool cancels. View state, not undone.',
     inputSchema: { type: 'object', required: ['tool'], properties: { tool: { type: 'string' } } },
-    run: (_state, args) => {
+    run: (state, args) => {
       const tool = args.tool
       if (tool !== 'bevel' && tool !== 'chamfer' && tool !== 'loopCut' && tool !== 'inset' && tool !== 'knife' && tool !== 'subdivide' && tool !== 'merge') {
         fail('Unknown model tool.')
       }
       armModelTool(tool)
+      state.view.selectArmed = modelToolState().tool == null
       return { label: modelToolState().tool ? `Start ${tool}` : `Exit ${tool}`, data: { tool: modelToolState().tool } }
     },
   },
@@ -1863,11 +1996,11 @@ export const COMMANDS: CommandDef[] = [
   {
     name: 'set_select_tool',
     undoable: false,
-    description: 'Choose click, box, or loop selection. View state, not undone.',
+    description: 'Choose click or loop selection. A saved box tool loads as click. View state, not undone.',
     inputSchema: { type: 'object', required: ['tool'], properties: { tool: { type: 'string', enum: ['click', 'box', 'loop'] } } },
     run: (state, args) => {
-      const tool = args.tool
-      if (tool !== 'click' && tool !== 'box' && tool !== 'loop') fail('tool must be click, box, or loop.')
+      const tool = args.tool === 'box' ? 'click' : args.tool
+      if (tool !== 'click' && tool !== 'loop') fail('tool must be click or loop.')
       state.view.selectTool = tool
       state.view.selectArmed = true
       return { label: `Select ${tool}`, data: { tool } }
@@ -1900,6 +2033,47 @@ export const COMMANDS: CommandDef[] = [
     description: 'Retune a live revolve: angle, steps, capEnds, flipNormals, mergeAxis.',
     inputSchema: { type: 'object', properties: { id: idSchema, angle: { type: 'number' }, steps: { type: 'number' }, capEnds: { type: 'boolean' }, flipNormals: { type: 'boolean' }, mergeAxis: { type: 'boolean' } } },
     run: setRevolveParams,
+  },
+  {
+    name: 'create_reference_image',
+    undoable: true,
+    description: 'Add a reference image as its own scene object. Pass a PNG, JPEG, or WebP data URL. facing is front, top, right, or perspective. The plane keeps the image aspect ratio. Opacity defaults to 0.5.',
+    inputSchema: {
+      type: 'object',
+      required: ['dataUrl'],
+      properties: {
+        dataUrl: { type: 'string' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+        mime: { type: 'string' },
+        facing: { type: 'string', enum: ['front', 'top', 'right', 'perspective'] },
+        opacity: { type: 'number' },
+        transform: { type: 'object' },
+      },
+    },
+    run: createReferenceImage,
+  },
+  {
+    name: 'set_reference_image',
+    undoable: true,
+    description: 'Edit a reference image: opacity, inFront, flipped, or replace the picture with a new data URL.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: idSchema,
+        opacity: { type: 'number' },
+        inFront: { type: 'boolean' },
+        flipped: { type: 'boolean' },
+        dataUrl: { type: 'string' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+        mime: { type: 'string' },
+        name: { type: 'string' },
+      },
+    },
+    run: setReferenceImage,
   },
   ...DRAW_COMMANDS,
 ]

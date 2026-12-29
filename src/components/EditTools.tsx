@@ -280,7 +280,10 @@ export function applyActiveModelTool() {
             : state.tool === 'subdivide'
               ? engine.execute('subdivide', { cuts: state.cuts }, { source: 'human' })
               : engine.execute('merge_vertices', { mode: state.mergeMode, threshold: state.threshold }, { source: 'human' })
-  if (result.ok) cancelModelTool()
+  if (result.ok) {
+    cancelModelTool()
+    engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
+  }
   return result.ok
 }
 

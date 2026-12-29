@@ -99,7 +99,7 @@ describe('v0.7.13 edit mode tools', () => {
 
   it('exposes the new tools on the protocol', () => {
     const engine = new CommandEngine()
-    expect(engine.getProtocol().version).toBe('0.7.20')
+    expect(engine.getProtocol().version).toBe('0.7.21')
     const names = engine.getToolsSchema().map((tool) => tool.name)
     for (const name of ['bevel', 'chamfer', 'loop_cut', 'inset_faces', 'subdivide', 'merge_vertices', 'dissolve', 'bridge', 'knife', 'flip_normals']) {
       expect(names).toContain(name)

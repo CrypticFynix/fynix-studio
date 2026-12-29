@@ -14,6 +14,7 @@ const idleGate = {
   editorMode: 'object' as const,
   selectTool: 'click' as const,
   selectArmed: true,
+  hasSelection: false,
   modelToolActive: false,
   extruding: false,
   scaling: false,
@@ -25,8 +26,8 @@ const idleGate = {
 describe('v0.7.20 selection, draw axis, extrude scale, rotate, and grid', () => {
   it('allows a marquee only for Select or Box Select', () => {
     expect(marqueeAllowed(idleGate)).toBe(true)
-    expect(marqueeAllowed({ ...idleGate, selectTool: 'box', selectArmed: false })).toBe(true)
     expect(marqueeAllowed({ ...idleGate, selectArmed: false })).toBe(false)
+    expect(marqueeAllowed({ ...idleGate, hasSelection: true })).toBe(false)
     expect(marqueeAllowed({ ...idleGate, modelToolActive: true })).toBe(false)
     expect(marqueeAllowed({ ...idleGate, extruding: true })).toBe(false)
     expect(marqueeAllowed({ ...idleGate, editorMode: 'draw' })).toBe(false)
@@ -58,9 +59,9 @@ describe('v0.7.20 selection, draw axis, extrude scale, rotate, and grid', () => 
     const back = mesh.faces.findIndex((_, index) => !faceFrontFacing(sphere, 'sphere_1', index, camera))
     expect(front).toBeGreaterThanOrEqual(0)
     expect(back).toBeGreaterThanOrEqual(0)
-    const faces = marqueeSubElements(sphere, 'sphere_1', 'face', rect, project, (point, objectId, _kind, index) => {
-      return sampleVisible(sphere, camera, point, objectId) && faceFrontFacing(sphere, objectId, index, camera)
-    }, false)
+    const faces = marqueeSubElements(sphere, 'sphere_1', 'face', rect, project, (point, objectId) => {
+      return sampleVisible(sphere, camera, point, objectId)
+    }, false, { origin: camera, project })
     expect(faces).toContain(front)
     expect(faces).not.toContain(back)
   })
@@ -71,9 +72,9 @@ describe('v0.7.20 selection, draw axis, extrude scale, rotate, and grid', () => 
     expect(clickSelectMode({})).toBe('replace')
     expect(selectThrough({ shiftKey: true })).toBe(true)
     expect(selectThrough({ shiftKey: false })).toBe(false)
-    expect(marqueeSelectMode({ shiftKey: true })).toBe('add')
-    expect(marqueeSelectMode({ ctrlKey: true })).toBe('add')
-    expect(marqueeSelectMode({ ctrlKey: true, altKey: true })).toBe('remove')
+    expect(marqueeSelectMode({ shiftKey: true })).toBe('replace')
+    expect(marqueeSelectMode({ ctrlKey: true })).toBe('replace')
+    expect(marqueeSelectMode({ ctrlKey: true, altKey: true })).toBe('replace')
   })
 
   it('chooses a draw axis on an empty scene', () => {

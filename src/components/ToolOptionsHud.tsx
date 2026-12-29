@@ -6,6 +6,7 @@ import { isExtruding, subscribeExtrudeStructure } from '../lib/extrudeSession.ts
 import { editOpIdForSelection } from '../core/editGeometry.ts'
 import { engine } from '../studio.ts'
 import { cancelRevolve, revolveSession, subscribeRevolve, updateRevolve } from '../lib/revolveSession.ts'
+import { pickReferenceImageFile, replaceReferenceImageFromFile } from '../lib/referenceImageFile.ts'
 
 export function PrimitiveOptionsHud() {
   const snap = useEngine()
@@ -56,6 +57,52 @@ export function PrimitiveOptionsHud() {
   )
 }
 
+export function ReferenceImageHud() {
+  const snap = useEngine()
+  const selectedId = snap.scene.selection[snap.scene.selection.length - 1]
+  const object = selectedId ? snap.scene.objects[selectedId] : undefined
+  if (!object || object.kind !== 'image' || !object.image || snap.view.editorMode !== 'object') return null
+  const image = object.image
+  const set = (patch: Record<string, unknown>) => engine.execute('set_reference_image', { id: object.id, ...patch }, { source: 'human', coalesceKey: `image:${object.id}` })
+  return (
+    <div className="pointer-events-auto absolute bottom-16 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[#8ee0c6]/40 bg-[#10241c]/95 px-3 py-2 text-[12px] text-[#d7efe4] shadow-lg" aria-label={`${object.name} reference image options`}>
+      <span className="font-medium">Reference</span>
+      <label className="flex items-center gap-1">
+        Opacity
+        <input
+          aria-label="Opacity"
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={image.opacity}
+          onChange={(event) => set({ opacity: Number(event.target.value) })}
+        />
+      </label>
+      <button type="button" className={`rounded px-2 py-0.5 ${image.inFront ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-white/10'}`} onClick={() => set({ inFront: !image.inFront })}>
+        {image.inFront ? 'Show in front' : 'Show behind'}
+      </button>
+      <button type="button" className={`rounded px-2 py-0.5 ${object.locked ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-white/10'}`} onClick={() => engine.execute('set_locked', { id: object.id, locked: !object.locked }, { source: 'human' })}>
+        {object.locked ? 'Unlock' : 'Lock'}
+      </button>
+      <button type="button" className={`rounded px-2 py-0.5 ${image.flipped ? 'bg-[#8ee0c6] text-[#10241c]' : 'bg-white/10'}`} onClick={() => set({ flipped: !image.flipped })}>
+        Flip horizontal
+      </button>
+      <button
+        type="button"
+        className="rounded bg-white/10 px-2 py-0.5"
+        onClick={() => {
+          void pickReferenceImageFile().then((file) => {
+            if (file) void replaceReferenceImageFromFile(object.id, file)
+          })
+        }}
+      >
+        Replace image
+      </button>
+    </div>
+  )
+}
+
 export function RevolveOptionsHud() {
   const snap = useEngine()
   const session = useSyncExternalStore(subscribeRevolve, revolveSession, revolveSession)
@@ -83,7 +130,7 @@ export function RevolveOptionsHud() {
         <label className="flex items-center gap-1"><input type="checkbox" checked={session.flipNormals} onChange={(event) => updateRevolve({ flipNormals: event.target.checked })} />Flip</label>
         <label className="flex items-center gap-1"><input type="checkbox" checked={session.mergeAxis} onChange={(event) => updateRevolve({ mergeAxis: event.target.checked })} />Merge axis</label>
         <button type="button" className="rounded bg-[#8ee0c6] px-2 py-0.5 font-medium text-[#10241c]" onClick={() => applyRevolve()}>Apply</button>
-        <button type="button" className="rounded bg-white/10 px-2 py-0.5" onClick={() => cancelRevolve()}>Cancel</button>
+        <button type="button" className="rounded bg-white/10 px-2 py-0.5" onClick={() => { cancelRevolve(); engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' }) }}>Cancel</button>
       </div>
     )
   }
@@ -120,7 +167,10 @@ export function applyRevolve() {
     args.axis = session.axis === 'edge' ? 'y' : session.axis
   }
   const result = engine.execute('revolve', args, { source: 'human' })
-  if (result.ok) cancelRevolve()
+  if (result.ok) {
+    cancelRevolve()
+    engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
+  }
   return result.ok
 }
 

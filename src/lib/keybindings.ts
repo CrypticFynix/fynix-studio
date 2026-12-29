@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import {
+  chordsEqual,
   defaultKeymap,
   type ActionId,
   type Chord,
@@ -44,10 +45,23 @@ export function loadKeymap(storage: Store | null | undefined): Keymap {
         alt: Boolean(chord.alt),
       }
     }
-    return next
+    const migrated = migrateSelectAll(next)
+    if (!chordsEqual(migrated.selectAll, next.selectAll)) saveKeymap(storage, migrated)
+    return migrated
   } catch {
     return defaults
   }
+}
+
+const OLD_SELECT_ALL = { key: 'a', mod: true, shift: false, alt: false }
+const NEW_SELECT_ALL = { key: 'a', mod: false, shift: false, alt: false }
+
+/** Move a saved Ctrl+A default onto A, unless A is already bound to something else. */
+export function migrateSelectAll(map: Keymap): Keymap {
+  if (!chordsEqual(map.selectAll, OLD_SELECT_ALL)) return map
+  const taken = (Object.keys(map) as ActionId[]).some((id) => id !== 'selectAll' && chordsEqual(map[id], NEW_SELECT_ALL))
+  if (taken) return map
+  return { ...map, selectAll: { ...NEW_SELECT_ALL } }
 }
 
 export function saveKeymap(storage: Store | null | undefined, next: Keymap) {

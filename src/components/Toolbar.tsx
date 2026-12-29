@@ -18,6 +18,7 @@ import {
   Trash2,
   Undo2,
   Boxes,
+  Image as ImageIcon,
 } from 'lucide-react'
 import { useRef, useSyncExternalStore, type ReactElement } from 'react'
 import type { PrimitiveType } from '../core/types.ts'
@@ -31,6 +32,7 @@ import { isScaling, subscribeScale } from '../lib/scaleSession.ts'
 import { constraintState, subscribeConstraint } from '../lib/constraintSession.ts'
 import { confirmDiscardUnsaved, currentWindowTitle, documentName, isDocumentDirty, openDocumentFromDesktop, openDocumentJson, subscribeDocument } from '../lib/documentSession.ts'
 import { armTransformGesture } from '../lib/transformSession.ts'
+import { addReferenceImageFromFile, pickReferenceImageFile } from '../lib/referenceImageFile.ts'
 import { engine } from '../studio.ts'
 import { MenuBar } from './MenuBar.tsx'
 import { RotateToolIcon, ScaleToolIcon, TranslateToolIcon } from './ModeIcons.tsx'
@@ -98,7 +100,7 @@ export function Toolbar({
           <div className="text-[15px] font-semibold tracking-tight whitespace-nowrap" title={title}>
             Fynix Studio{openName ? ` — ${openName}` : ''}{dirty ? ' •' : ''}
           </div>
-          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.20</div>
+          <div className="text-[10px] tracking-[0.16em] text-muted-foreground uppercase">0.7.21</div>
         </div>
       </div>
       <Separator orientation="vertical" className="mx-1 hidden h-7 sm:block" />
@@ -126,8 +128,29 @@ export function Toolbar({
                 <item.icon /> {item.label}
               </DropdownMenuItem>
             ))}
+            <DropdownMenuItem onSelect={() => {
+              void pickReferenceImageFile().then((file) => {
+                if (file) void addReferenceImageFromFile(file)
+              })
+            }}>
+              <ImageIcon /> Reference Image…
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <IconTip label="Add reference image">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Add reference image"
+            onClick={() => {
+              void pickReferenceImageFile().then((file) => {
+                if (file) void addReferenceImageFromFile(file)
+              })
+            }}
+          >
+            <ImageIcon />
+          </Button>
+        </IconTip>
         <Separator orientation="vertical" className="mx-1 h-7" />
         <div className="flex items-center gap-0.5" aria-label="Transform">
           <span className="hidden px-1 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase sm:inline">Transform</span>

@@ -17,11 +17,15 @@ export function confirmExtrude() {
     { source: 'human' },
   )
   if (!result.ok) restoreLiveMesh(payload.objectId)
+  engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
   return result.ok
 }
 
 export function abortExtrude() {
   const cancelled = cancelExtrudeSession()
-  if (cancelled) blockPickingBriefly()
+  if (cancelled) {
+    blockPickingBriefly()
+    engine.execute('set_select_tool', { tool: 'click' }, { source: 'system' })
+  }
   return cancelled
 }

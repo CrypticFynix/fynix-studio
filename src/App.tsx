@@ -45,6 +45,12 @@ import { cancelModelTool } from './lib/modelToolSession.ts'
 import { applyActiveModelTool, nudgeModelTool } from './components/EditTools.tsx'
 import { cancelScale, isScaling } from './lib/scaleSession.ts'
 import { readGridSize } from './lib/gridPrefs.ts'
+import { isModelToolActive } from './lib/modelToolSession.ts'
+import { isRevolveActive } from './lib/revolveSession.ts'
+import { isConstraining } from './lib/constraintSession.ts'
+import { isTransformGestureActive } from './lib/transformSession.ts'
+import { returnToSelect } from './lib/returnToSelect.ts'
+import { addReferenceImageFromFile, isReferenceImageFile } from './lib/referenceImageFile.ts'
 
 export default function App() {
   const snap = useEngine()
@@ -162,6 +168,7 @@ export default function App() {
       }
       if (action === 'selectAll') {
         event.preventDefault()
+        if (isModelToolActive() || isExtruding() || isScaling() || isTransformGestureActive() || isRevolveActive() || isConstraining() || engine.getView().editorMode === 'draw') return
         engine.execute('select_object', { target: 'all' }, { source: 'human' })
         return
       }
@@ -270,10 +277,22 @@ export default function App() {
         return
       }
       if (action === 'cancel') {
-        if (cancelModelTool()) return
-        if (cancelScale()) return
-        if (cancelConstraint()) return
-        if (abortExtrude()) return
+        if (cancelModelTool()) {
+          returnToSelect()
+          return
+        }
+        if (cancelScale()) {
+          returnToSelect()
+          return
+        }
+        if (cancelConstraint()) {
+          returnToSelect()
+          return
+        }
+        if (abortExtrude()) {
+          returnToSelect()
+          return
+        }
         if (engine.getView().editorMode === 'draw') {
           clearAcquired()
           if (cancelActiveDrawStroke()) return
@@ -283,9 +302,11 @@ export default function App() {
           } else {
             engine.execute('set_editor_mode', { mode: 'object' }, { source: 'human' })
           }
+          returnToSelect()
           return
         }
         engine.execute('select_object', { mode: 'clear' }, { source: 'human' })
+        returnToSelect()
         return
       }
       if (action === 'showShortcuts') setShortcutsOpen(true)
@@ -305,6 +326,11 @@ export default function App() {
   useEffect(() => {
     const onDrop = (event: DragEvent) => {
       const file = event.dataTransfer?.files?.[0]
+      if (file && isReferenceImageFile(file)) {
+        event.preventDefault()
+        void addReferenceImageFromFile(file)
+        return
+      }
       if (!file || !file.name.endsWith('.json')) return
       event.preventDefault()
       void file.text().then(async (text) => {
